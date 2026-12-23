@@ -2020,7 +2020,9 @@ async function init() {
     sfx.kick = (p = .5, at) => play(B.kick, .25 + p * .6, .9 + Math.random() * .2, at && at.isVector3 ? kp.copy(at) : null, 8);
     // sound is on unless the visitor has muted it; browsers only allow it to start after their first click, tap or key press
     const pref = () => localStorage.getItem('ffg_sound') !== '0';
-    const show = (v) => { btn.setAttribute('aria-pressed', String(v)); btn.setAttribute('aria-label', v ? 'Mute stadium sound' : 'Turn stadium sound on'); btn.querySelector('span').textContent = v ? 'Sound on' : 'Muted'; };
+    // until the browser lets audio play, the button says so honestly and pulses
+    const show = (v) => { const wait = !v && pref() && !armed; btn.setAttribute('aria-pressed', String(v)); btn.classList.toggle('wait', wait); btn.setAttribute('aria-label', v ? 'Mute stadium sound' : 'Turn stadium sound on'); btn.querySelector('span').textContent = v ? 'Sound on' : wait ? 'Tap for sound' : 'Muted'; };
+    let armed = false;
     async function setOn(v, tell) {
       on = v; show(v);
       if (tell) { localStorage.setItem('ffg_sound', v ? '1' : '0'); window.dispatchEvent(new CustomEvent('ffg:sound', { detail: v })); }
@@ -2028,15 +2030,23 @@ async function init() {
         btn.classList.toggle('loading', !ready);
         if (!ready) ready = start().catch((e) => { console.warn('sound', e); });
         await ready; btn.classList.remove('loading');
-        if (on && listener) { listener.context.resume(); listener.gain.gain.setTargetAtTime(.9, listener.context.currentTime, .3); }
+        if (on && listener) { listener.context.resume().catch(() => {}); listener.gain.gain.setTargetAtTime(.9, listener.context.currentTime, .3); }
       } else if (listener) listener.gain.gain.setTargetAtTime(0, listener.context.currentTime, .15);
     }
-    show(pref());
-    btn.addEventListener('click', () => { unhook(); setOn(btn.getAttribute('aria-pressed') !== 'true', true); });
+    show(false);
+    btn.addEventListener('click', () => { const was = armed; armed = true; unhook(); setOn(was ? !on : true, true); });
     window.addEventListener('ffg:sound', (e) => { if (!!e.detail !== on) { unhook(); setOn(!!e.detail, false); } });
     const GEST = ['click', 'keydown', 'touchend'];
-    const first = (e) => { if (e.target && e.target.closest && e.target.closest('.snd, .gsnd, .xp-snd')) return; unhook(); if (pref() && !on) setOn(true, false); };
+    const first = (e) => { if (e.target && e.target.closest && e.target.closest('.snd, .gsnd, .xp-snd')) return; armed = true; unhook(); if (pref() && !on) setOn(true, false); else show(on); };
     const unhook = () => GEST.forEach((g) => window.removeEventListener(g, first, true));
     GEST.forEach((g) => window.addEventListener(g, first, true));
+    // some browsers allow sound straight away (for example after a click on the previous page of the site): start at once if so
+    if (pref()) {
+      try {
+        const ctx = THREE.AudioContext.getContext();
+        const go = () => { if (ctx.state === 'running' && !on && !armed) { armed = true; unhook(); setOn(true, false); } };
+        go(); ctx.addEventListener('statechange', go); if (ctx.state !== 'running') ctx.resume().then(go).catch(() => {});
+      } catch (e) {}
+    }
   }
 }

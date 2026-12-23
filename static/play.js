@@ -50,7 +50,7 @@
   function loadSnd(list) { if (!snd.on) return; initAudio(); if (!AC) return; (list || []).forEach(function (n) { if (BUF[n] || BUF[n] === 0) return; BUF[n] = 0; fetch('/static/audio/' + n + '.mp3?v=1').then(function (r) { return r.arrayBuffer(); }).then(function (a) { return AC.decodeAudioData(a); }).then(function (b) { BUF[n] = b; }).catch(function () { delete BUF[n]; }); }); }
   function play(n, vol, rate) {
     if (!snd.on || !S.ui) return; initAudio(); if (!AC) return; if (!BUF[n]) { loadSnd([n]); return; }
-    if (AC.state === 'suspended') AC.resume();
+    if (AC.state === 'suspended') { var rp = AC.resume(); if (rp && rp.catch) rp.catch(function () {}); }
     var s = AC.createBufferSource(), g = AC.createGain(); s.buffer = BUF[n]; s.playbackRate.value = rate || 1; g.gain.value = vol == null ? .5 : vol;
     s.connect(g); g.connect(AC.destination); s.start();
   }

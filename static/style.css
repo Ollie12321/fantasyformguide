@@ -486,6 +486,10 @@ main > .panel + .panel { margin-top: 20px; }
 .snd:focus-visible { outline: 3px solid var(--lime); outline-offset: 2px; }
 .snd .w { display: none; } .snd[aria-pressed="true"] .w { display: inline; } .snd[aria-pressed="true"] .x { display: none; }
 .snd[aria-pressed="true"] { background: var(--lime); color: var(--ink); }
+.snd.wait { background: var(--lime); color: var(--ink); animation: sndPulse 1.6s ease-in-out infinite; }
+.snd.wait .x { display: none; } .snd.wait .w { display: inline; }
+@keyframes sndPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(200, 245, 60, .7); } 50% { box-shadow: 0 0 0 9px rgba(200, 245, 60, 0); } }
+@media (prefers-reduced-motion: reduce) { .snd.wait { animation: none; } }
 @media (max-width: 900px) { .tvbug { top: auto; bottom: 86px; right: 50%; transform: translateX(50%); } .tvbug.on { transform: translateX(50%); } .snd { bottom: auto; top: 76px; } .sb-cap { left: 50%; transform: translateX(-50%); } }
 @media (prefers-reduced-motion: reduce) { .tvwipe { display: none; } }
 
