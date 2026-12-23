@@ -94,6 +94,7 @@
       toast('Image saved, caption copied');
     }, 'image/png');
   }
+  window.FFGshare = { drawCard: drawCard, shareImage: shareImage, toast: function (m) { toast(m); } };
   function share(text) {
     if (navigator.share) { navigator.share({ text: text }).catch(function () {}); return; }
     if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { toast('Copied. Paste it anywhere'); });

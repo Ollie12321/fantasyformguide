@@ -25,7 +25,7 @@ OUT = os.path.join(ROOT, "site")
 DATA = os.path.join(ROOT, "data")
 STATE = os.path.join(ROOT, "state", "clashes.json")
 import hashlib as _h, pathlib as _p
-ASSET_V = _h.md5(b''.join((_p.Path(__file__).parent / 'static' / f).read_bytes() for f in ('style.css', 'app.js', 'stage.js', 'motion.js', 'scenes.js', 'play.js'))).hexdigest()[:8]
+ASSET_V = _h.md5(b''.join((_p.Path(__file__).parent / 'static' / f).read_bytes() for f in ('style.css', 'app.js', 'stage.js', 'motion.js', 'scenes.js', 'play.js', 'games.js'))).hexdigest()[:8]
 SITE_URL = "https://fantasyformguide.com"
 SITE_NAME = "Fantasy Form Guide"
 CONTACT_EMAIL = "hello@fantasyformguide.com"
@@ -257,6 +257,7 @@ NAV = [
     ("/guess/", "Guess the Player"),
     ("/captains/", "Captains"),
     ("/players/", "Projections"),
+    ("/squad-builder/", "Squad Builder"),
     ("/fixtures/", "Fixtures"),
     ("/fantasy-sites/", "Fantasy sites"),
 ]
@@ -364,7 +365,7 @@ gtag('js',new Date());gtag('config','{GA_ID}');
 <script src="/static/motion.js?v={ASSET_V}" defer></script>
 <script src="/static/play.js?v={ASSET_V}" defer></script>
 <script type="module" src="/static/stage.js?v={ASSET_V}"></script>
-<script type="module" src="/static/scenes.js?v={ASSET_V}"></script>
+<script type="module" src="/static/scenes.js?v={ASSET_V}"></script>{'<script type="module" src="/static/games.js?v=' + ASSET_V + '"></script>' if 'data-game=' in body else ''}
 </body>
 </html>
 """
@@ -814,6 +815,34 @@ def build(cache=False):
     write("/players/", page("/players/", f"FPL Player Projections and Expected Points, Gameweek {gw} | {SITE_NAME}",
                             "Projected FPL points for every Premier League player this gameweek and the next six, with price, ownership, form and xGI filters.", body))
 
+    # ---- squad builder
+    sbp = sorted([p for p in players if p["mins"] >= 90 or p["own"] >= 1], key=lambda p: -p["proj6"])
+    sbdata = {"gw": gw, "kits": {t["short_name"]: kit_for(t["short_name"]) for t in teams.values()},
+              "p": [{"i": p["id"], "n": p["name"], "t": p["team"], "p": p["pos"], "c": p["price"], "x": p["proj"], "x6": p["proj6"],
+                     "o": p["own"], "s": p.get("slug", ""), "d": 1 if (p["chance"] is not None and p["chance"] < 75) else 0} for p in sbp]}
+    body = page_head(f"Free tool · Gameweek {gw}", "Squad <em>Builder</em>",
+                     "Build your 15 on a 3D pitch: £100m, three per club, best XI picked for you. Tap a player to make him captain.") + f"""
+<section class="sb" data-game="squad">
+ <div class="sb-stage"><canvas id="sbc" aria-label="Your squad on a 3D pitch"></canvas>
+  <div class="sb-hud">
+   <div class="sb-stat sb-pts"><i>GW{gw} projected</i><b id="sb-pts">0.0</b></div>
+   <div class="sb-stat"><i>In the bank</i><b id="sb-bank">£100.0m</b><span class="sb-bar"><span id="sb-barf"></span></span></div>
+   <div class="sb-stat"><i>Squad</i><b id="sb-n">0/15</b></div>
+  </div>
+  <div class="sb-tools"><button class="btn hot" id="sb-auto">Auto-pick</button><button class="btn ghost" id="sb-share">Share squad</button><button class="chip" id="sb-clear">Clear</button></div>
+  <div class="sb-menu" id="sb-menu" hidden></div>
+ </div>
+ <aside class="sb-pick panel">
+  <div class="seg" id="sb-pos"><button class="on" data-v="">All</button><button data-v="GK">GK</button><button data-v="DEF">DEF</button><button data-v="MID">MID</button><button data-v="FWD">FWD</button></div>
+  <div class="sb-row2"><input id="sb-q" type="search" placeholder="Search player or team"><select id="sb-sort" aria-label="Sort"><option value="x6">Next 6</option><option value="x">This GW</option><option value="c">Price</option><option value="v">Value</option><option value="o">Owned</option></select></div>
+  <ul class="sb-list" id="sb-list"></ul>
+ </aside>
+</section>
+<script id="sbdata" type="application/json">{json.dumps(sbdata, separators=(",", ":"))}</script>
+<p class="muted">Projections are model estimates for this gameweek and the next six. The XI and formation are picked automatically from your 15 to score the most.</p>"""
+    write("/squad-builder/", page("/squad-builder/", f"FPL Squad Builder: Build Your 15 in 3D, Gameweek {gw} | {SITE_NAME}",
+                                  "Free FPL squad builder with projected points: pick 15 players inside £100m on a 3D pitch, auto-pick the best XI and share your team.", body, "game"))
+
     # ---- fixtures
     frows = []
     for tid, t in teams.items():
@@ -896,7 +925,7 @@ def build(cache=False):
                                   "The main fantasy football games for UK players: free official games like FPL, FPL Draft and UCL Fantasy, plus paid fantasy sites (18+).", body))
 
     # ---- coming soon: other sports
-    def soon_page(sport, kicker, title, lede, season, feats, note, card):
+    def soon_page(sport, kicker, title, lede, season, feats, note, card, extra=""):
         feat_html = "".join(f'<div class="feat"><span class="feat-n">{i + 1:02d}</span><b>{esc(t)}</b><p>{esc(d)}</p></div>' for i, (t, d) in enumerate(feats))
         return f"""
 <section class="hero" data-scene="{sport}">
@@ -909,10 +938,29 @@ def build(cache=False):
     <p class="fine">{esc(note)}</p>
   </div>
 </section>
+{extra}
 <h2 class="sec rv">What's coming</h2>
 <section class="feats rv">{feat_html}</section>
 """
 
+    KICKS = '''
+<section class="ck game-box" data-game="kicks">
+ <div class="lo-head"><p class="kicker">Mini-game</p><h2>Conversion kicks</h2><p>Five kicks from wider and further out, with the wind picking up. Aim, then time your power.</p></div>
+ <div class="ck-stage"><canvas aria-label="Conversion kick game"></canvas>
+  <div class="ck-hud"><span class="ck-dots"><i></i><i></i><i></i><i></i><i></i></span><span class="ck-wind"></span></div>
+  <div class="ck-msg"></div><div class="ck-meter" hidden><i></i></div>
+ </div>
+ <div class="ck-foot"><button class="btn hot ck-again" hidden>Kick again</button><button class="chip ck-share" data-share-img="kicks" hidden>Share my score</button></div>
+</section>'''
+    LIGHTS = '''
+<section class="lo" data-game="lights" tabindex="0" aria-label="Lights out reaction test">
+ <div class="lo-head"><p class="kicker">Mini-game</p><h2>Lights out</h2><p>Five red lights, then go. Tap the moment they go out. Too early is a jump start.</p></div>
+ <div class="lo-pad" role="button" aria-label="Start, then react">
+  <div class="lo-gantry"><div class="lo-pod"><i></i><i></i></div><div class="lo-pod"><i></i><i></i></div><div class="lo-pod"><i></i><i></i></div><div class="lo-pod"><i></i><i></i></div><div class="lo-pod"><i></i><i></i></div></div>
+  <div class="lo-read"><b class="lo-t">0.000</b><span class="lo-tier"></span><span class="lo-msg">Tap here or press space to start</span></div>
+ </div>
+ <div class="lo-foot"><span class="lo-best">Your best <b>–</b></span><span class="muted">F1 drivers react in around 0.2 seconds</span><button class="chip lo-share" data-share-img="lights" hidden>Share my time</button></div>
+</section>'''
     write("/six-nations/", page("/six-nations/", f"Fantasy Six Nations 2027 Tips and Picks: Coming Soon | {SITE_NAME}",
         "Fantasy Six Nations picks for 2027, round by round: who is starting, who is in form and who to captain. Launching before the Championship starts.",
         soon_page("rugby", "Coming February 2027", "Fantasy<br><em>Six Nations</em>",
@@ -923,7 +971,7 @@ def build(cache=False):
                    ("Captain shortlist", "The players most likely to rack up points this round, ranked."),
                    ("Rugby Guess the Player", "A daily mystery player puzzle for the Championship.")],
                   "England, France, Ireland, Italy, Scotland and Wales over five rounds from February to March. Not affiliated with Six Nations Rugby.",
-                  {"k": "soon", "a": "FANTASY", "b": "SIX NATIONS", "d": "FEB 2027", "c": "#0b4f2e", "c2": "#1f8a55"}), "sport-soon"))
+                  {"k": "soon", "a": "FANTASY", "b": "SIX NATIONS", "d": "FEB 2027", "c": "#0b4f2e", "c2": "#1f8a55"}, KICKS), "sport-soon"))
 
     write("/f1/", page("/f1/", f"F1 Fantasy 2027 Tips and Picks: Coming Soon | {SITE_NAME}",
         "F1 Fantasy tips for the 2027 season, race by race: the best drivers and constructors for your budget and when to use your boosts.",
@@ -935,7 +983,7 @@ def build(cache=False):
                    ("Boost and chip timing", "Which race weekends suit your boosts and chips best."),
                    ("Head-to-head game", "A Captain Clash for race weekends: call which driver scores more.")],
                   "The 2027 season starts in March. Not affiliated with Formula 1.",
-                  {"k": "soon", "a": "FANTASY", "b": "F1 FANTASY", "d": "MAR 2027", "c": "#c3122d", "c2": "#ff4d2e"}), "sport-soon"))
+                  {"k": "soon", "a": "FANTASY", "b": "F1 FANTASY", "d": "MAR 2027", "c": "#c3122d", "c2": "#ff4d2e"}, LIGHTS), "sport-soon"))
 
     # ---- static pages
     write("/about/", page("/about/", f"About and Method | {SITE_NAME}",
@@ -970,7 +1018,14 @@ def build(cache=False):
 <li><a href="https://www.gamstop.co.uk" rel="nofollow noopener" target="_blank">GamStop</a> (free self-exclusion)</li>
 <li><a href="https://www.gamcare.org.uk" rel="nofollow noopener" target="_blank">GamCare</a></li></ul></div></section>"""))
     write("/404.html", page("/404.html", f"Offside | {SITE_NAME}", "Page not found.",
-                            page_head("404", "Offside.", 'That page has moved or never existed. <a href="/">Back to this week\'s picks</a>.')))
+                            page_head("404", "Offside.", 'That page has moved or never existed. While you are here, take five penalties. Or head <a href="/">back to this week\'s picks</a>.') + '''
+<section class="pk game-box" data-game="penalty">
+ <div class="pk-stage"><canvas aria-label="Penalty shootout"></canvas>
+  <div class="ck-hud"><span class="pk-dots ck-dots"><i></i><i></i><i></i><i></i><i></i></span><span class="pk-tip">Aim with your mouse or finger, tap to shoot</span></div>
+  <div class="pk-msg"></div>
+ </div>
+ <div class="pk-foot ck-foot"><button class="btn hot pk-again" hidden>Go again</button><button class="chip pk-share" data-share-img="penalty" hidden>Share my score</button><a class="btn ghost" href="/">This week's picks</a></div>
+</section>'''))
 
     # ---- search content: a page per player and a written gameweek preview
     build_player_pages(write, page, players, pool, teams, future_gws, team_fx, gw, stamp)

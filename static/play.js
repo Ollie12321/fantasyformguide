@@ -29,9 +29,13 @@
     owl: ['🦉', 'Night owl', 'Checked in after midnight'],
     early: ['🌅', 'Early doors', 'Checked in before 7am'],
     tinkerer: ['🕹️', 'Tinkerer', 'Played with the 3D scenes'],
+    gaffer: ['📋', 'The Gaffer', 'Built a full 15-man squad'],
+    quickdraw: ['🚦', 'Quick draw', 'Lights-out reaction under 0.25s'],
+    clinical: ['🥅', 'Clinical', 'Scored all five penalties'],
+    boot: ['🏉', 'Golden boot', 'Kicked all five conversions'],
   };
   var CHALLENGES = [['clash', 'Make a Captain Clash call', '/captain-clash/'], ['guess', "Play today's Guess the Player", '/guess/'], ['captains', 'Check the captain picks', '/captains/']];
-  var MAIN = ['/', '/captain-clash/', '/guess/', '/captains/', '/players/', '/fixtures/'];
+  var MAIN = ['/', '/captain-clash/', '/guess/', '/captains/', '/players/', '/squad-builder/', '/fixtures/'];
   var lvlOf = function (xp) { var i = 0; while (i + 1 < LEVELS.length && xp >= LEVELS[i + 1][0]) i++; return i; };
 
   // ---------- sounds (only after the visitor has turned sound on somewhere on the site)
@@ -43,8 +47,9 @@
       fetch('/static/audio/' + n + '.mp3?v=1').then(function (r) { return r.arrayBuffer(); }).then(function (a) { return AC.decodeAudioData(a); }).then(function (b) { BUF[n] = b; }).catch(function () {});
     });
   }
+  function loadSnd(list) { if (!snd.on) return; initAudio(); if (!AC) return; (list || []).forEach(function (n) { if (BUF[n] || BUF[n] === 0) return; BUF[n] = 0; fetch('/static/audio/' + n + '.mp3?v=1').then(function (r) { return r.arrayBuffer(); }).then(function (a) { return AC.decodeAudioData(a); }).then(function (b) { BUF[n] = b; }).catch(function () { delete BUF[n]; }); }); }
   function play(n, vol, rate) {
-    if (!snd.on || !S.ui) return; initAudio(); if (!AC || !BUF[n]) return;
+    if (!snd.on || !S.ui) return; initAudio(); if (!AC) return; if (!BUF[n]) { loadSnd([n]); return; }
     if (AC.state === 'suspended') AC.resume();
     var s = AC.createBufferSource(), g = AC.createGain(); s.buffer = BUF[n]; s.playbackRate.value = rate || 1; g.gain.value = vol == null ? .5 : vol;
     s.connect(g); g.connect(AC.destination); s.start();
@@ -173,7 +178,7 @@
     award(20, 'Challenge: ' + c[1].toLowerCase());
     if (CHALLENGES.every(function (q) { return S.daily.done[q[0]]; })) setTimeout(function () { award(50, 'Hat-trick!'); badge('hattrick'); celebrate(); }, 900);
   }
-  window.FFGplay = { award: award, badge: badge, pop: pop, celebrate: celebrate, play: play };
+  window.FFGplay = { award: award, badge: badge, pop: pop, celebrate: celebrate, play: play, load: loadSnd };
 
   // ---------- daily check-in and page visits
   if (S.daily.day !== today) S.daily = { day: today, done: {} };
@@ -202,6 +207,7 @@
     award(5 + (n > guessN && guessN >= 0 ? (n - guessN) * 2 : 0), d.done ? '' : 'Guess'); guessN = n;
     if (d.done) { challenge('guess'); if (d.won) { var gs = (JSON.parse(localStorage.getItem('ffg_guess') || '{}').guesses || []).length || 6; award(50 + (6 - gs) * 10, 'Solved in ' + gs); badge('detective'); if (gs <= 3) badge('sniper'); } }
   });
+  window.addEventListener('ffg:game', function (e) { var d = e.detail || {}; if (d.pts) award(d.pts, d.why || '', d.x, d.y); if (d.badge) badge(d.badge); });
   window.addEventListener('ffg:find-player', function () { award(3, 'Found him'); });
   window.addEventListener('ffg:poke', function (e) {
     if (S.pokes.day !== today) S.pokes = { day: today, n: 0 };
