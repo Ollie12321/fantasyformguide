@@ -312,12 +312,23 @@ window.dataLayer=window.dataLayer||[];function gtag(){{dataLayer.push(arguments)
 gtag('consent','default',{{analytics_storage:'denied',ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied'}});
 if(localStorage.getItem('ffg_consent')==='yes'){{gtag('consent','update',{{analytics_storage:'granted'}});}}
 gtag('js',new Date());gtag('config','{GA_ID}');
+var ffgE=0;function ffgErr(m){{if(ffgE++<5)gtag('event','js_error',{{description:String(m).slice(0,150),page_path:location.pathname}});}}
+addEventListener('error',function(e){{if(e.message)ffgErr(e.message+' @'+String(e.filename||'').split('/').pop()+':'+e.lineno);}});
+addEventListener('unhandledrejection',function(e){{ffgErr('promise: '+(e.reason&&e.reason.message||e.reason));}});
 </script>
 <script async src="https://www.googletagmanager.com/gtag/js?id={GA_ID}"></script>"""
     gsc = f'<meta name="google-site-verification" content="{esc(GSC_TOKEN)}">' if GSC_TOKEN else ""
     canonical = SITE_URL + path
     m = re.search(r'id="stage" data-scene="(\w+)"', body)
     poster = f' data-poster="{m.group(1)}"' if m else ""
+    sport = "rugby" if path.startswith("/six-nations/") else "f1" if path.startswith("/f1/") else "football"
+    og = f"{SITE_URL}/static/og/{sport}.jpg?v={ASSET_V}"
+    robots = '<meta name="robots" content="noindex">\n' if path == "/404.html" else ""
+    if path == "/":
+        site_ld = {"@context": "https://schema.org", "@graph": [
+            {"@type": "WebSite", "@id": SITE_URL + "/#website", "name": SITE_NAME, "alternateName": "FFG", "url": SITE_URL + "/", "inLanguage": "en-GB"},
+            {"@type": "Organization", "@id": SITE_URL + "/#org", "name": SITE_NAME, "url": SITE_URL + "/", "logo": SITE_URL + "/static/icon-512.png"}]}
+        robots += f'<script type="application/ld+json">{json.dumps(site_ld)}</script>\n'
     return f"""<!DOCTYPE html>
 <html lang="en-GB"{poster}>
 <head>
@@ -331,8 +342,19 @@ gtag('js',new Date());gtag('config','{GA_ID}');
 <meta property="og:url" content="{canonical}">
 <meta property="og:site_name" content="{SITE_NAME}">
 <meta property="og:type" content="website">
-<meta name="theme-color" content="#f4f7ef">
+<meta property="og:image" content="{og}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="{SITE_NAME}">
+<meta property="og:locale" content="en_GB">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{esc(title)}">
+<meta name="twitter:description" content="{esc(desc)}">
+<meta name="twitter:image" content="{og}">
+{robots}<meta name="theme-color" content="#f4f7ef">
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<link rel="manifest" href="/static/site.webmanifest">
 <script type="importmap">{{"imports":{{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/","three/examples/jsm/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/","postprocessing":"https://cdn.jsdelivr.net/npm/postprocessing@6.37.2/build/index.js","n8ao":"https://cdn.jsdelivr.net/npm/n8ao@1.10.1/dist/N8AO.js"}}}}</script>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>{'<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js" crossorigin>' if ('id="stage"' in body or 'id="vis"' in body) else ''}
 <link rel="preload" href="/static/fonts/archivo.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/static/fonts/schibsted.woff2" as="font" type="font/woff2" crossorigin>
@@ -359,6 +381,7 @@ gtag('js',new Date());gtag('config','{GA_ID}');
       <p class="logo-word big">Fantasy<b>Form</b>Guide</p>
       <p>Data-led fantasy sports picks, starting with Fantasy Premier League. Projections come from our own model using public data. They are estimates, not promises.</p>
       <p class="fine">Not affiliated with the Premier League, Fantasy Premier League, Six Nations Rugby or Formula 1. Team, driver and player names are used for information only.</p>
+      <p class="fine">18+ only for any paid game. Some links to paid fantasy sites may earn us a commission. <a href="/safer-gambling/">Play safe</a>.</p>
     </div>
     <div class="foot-links">
       <a href="/gameweek-preview/">Gameweek preview</a><a href="/about/">About and method</a><a href="/contact/">Contact</a><a href="/privacy/">Privacy and cookies</a><a href="/safer-gambling/">Safer gambling</a>
@@ -965,6 +988,7 @@ def build(cache=False):
 <div class="panel gate"><div class="panel-h"><h2>Paid fantasy sites</h2><span class="age">18+</span></div>
 <p>Some fantasy sites charge an entry fee and pay cash prizes. In Great Britain those are licensed by the Gambling Commission, so treat them like any paid game: set a budget, never chase losses, and only play with money you can afford to lose.</p>
 <p>Reviews of licensed paid fantasy sites are coming soon.</p>
+<p class="fine">How we make money: some links on this page may be affiliate links, which means we may earn a commission if you sign up. It costs you nothing extra and never changes our picks or ratings. Paid sites are 18+ only. T&amp;Cs apply.</p>
 <p class="fine">Free help: <a href="https://www.begambleaware.org" rel="nofollow noopener" target="_blank">BeGambleAware.org</a> · National Gambling Helpline 0808 8020 133 (free, 24/7) · <a href="/safer-gambling/">Safer gambling</a></p></div>
 </section>"""
     write("/fantasy-sites/", page("/fantasy-sites/", f"Fantasy Football Sites UK: Free and Paid Games Compared | {SITE_NAME}",
