@@ -55,19 +55,32 @@
     s.connect(g); g.connect(AC.destination); s.start();
   }
   window.addEventListener('ffg:sound', function (e) { snd.on = !!e.detail; localStorage.setItem('ffg_sound', snd.on ? '1' : '0'); if (snd.on) initAudio(); renderPanel(); });
-  var acted = false; addEventListener('pointerdown', function () { acted = true; }, { once: true, capture: true });
+  var acted = false; addEventListener('pointerdown', function () { acted = true; }, { once: true, capture: true }); addEventListener('keydown', function () { acted = true; }, { once: true, capture: true });
   var buzz = function (ms) { if (acted && navigator.vibrate) try { navigator.vibrate(ms); } catch (e) {} };
 
   // ---------- confetti (canvas-confetti), small pops and big celebrations
   var BRAND = ['#c8f53c', '#0fa356', '#ff5a1f', '#ffd23f', '#5ad1ff', '#ffffff'];
+  // canvas-confetti loads on the first tap or key press, not at page load (it costs CPU on phones)
+  var cfq = [], cfLoading = false;
+  function needConfetti(fn) {
+    if (window.confetti) return fn ? fn() : null;
+    if (fn) cfq.push(fn);
+    if (cfLoading) return; cfLoading = true;
+    var sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js'; sc.async = true;
+    sc.onload = function () { var q = cfq; cfq = []; q.forEach(function (f) { try { f(); } catch (e) {} }); };
+    document.head.appendChild(sc);
+  }
+  ['pointerdown', 'keydown'].forEach(function (ev) { addEventListener(ev, function () { needConfetti(); }, { once: true, passive: true }); });
   function pop(x, y, n, big) {
-    if (reduce || !window.confetti) return;
+    if (reduce) return;
+    if (!window.confetti) return acted ? needConfetti(function () { pop(x, y, n, big); }) : null;
     window.confetti({ particleCount: n || 10, spread: big ? 100 : 70, startVelocity: big ? 38 : 16, ticks: big ? 200 : 55, gravity: 1.1, scalar: big ? 1 : .55, decay: .9,
       origin: { x: x / innerWidth, y: y / innerHeight }, colors: BRAND, disableForReducedMotion: true, zIndex: 120 });
   }
   var ballShape = null;
   function celebrate() {
-    if (reduce || !window.confetti) return;
+    if (reduce) return;
+    if (!window.confetti) return acted ? needConfetti(celebrate) : null;
     if (!ballShape && window.confetti.shapeFromText) try { ballShape = window.confetti.shapeFromText({ text: '⚽', scalar: 2 }); } catch (e) {}
     var shapes = ballShape ? ['star', 'circle', ballShape] : ['star', 'circle'];
     [[0, .7, 60], [1, .7, 120]].forEach(function (o) {

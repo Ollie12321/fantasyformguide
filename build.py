@@ -402,7 +402,6 @@ addEventListener('unhandledrejection',function(e){{ffgErr('promise: '+(e.reason&
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/CustomEase.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/CustomWiggle.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/Physics2DPlugin.min.js" defer></script>
-<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js" defer></script>
 <script src="/static/app.js?v={ASSET_V}" defer></script>
 <script src="/static/motion.js?v={ASSET_V}" defer></script>
 <script src="/static/play.js?v={ASSET_V}" defer></script>

@@ -25,14 +25,16 @@
     return window.SplitText.create(el, { type: 'words,chars', wordsClass: 'sw', charsClass: 'sc' });
   };
   var heroBits = $$('.hero-l > *:not(.mega), .soon-l > *:not(.mega), .phead > *:not(h1)');
-  gsap.set(heroBits, { opacity: 0, y: 26 });
+  // the intro paragraph is usually the page's largest text (LCP): keep it visible and only slide it
+  var heroFade = heroBits.filter(function (el) { return !el.classList.contains('lede'); });
+  gsap.set(heroBits, { y: 26 }); gsap.set(heroFade, { opacity: 0 });
   (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(function () {
     $$('.mega, .phead h1').forEach(function (h) {
       var s = split(h);
       if (!s) return;
       gsap.from(s.chars, { yPercent: 105, rotateX: -70, opacity: 0, transformOrigin: '50% 100%', duration: 0.95, ease: 'power4.out', stagger: 0.022 });
     });
-    gsap.to(heroBits, { opacity: 1, y: 0, duration: 0.8, ease: 'power3.out', stagger: 0.07, delay: 0.25 });
+    gsap.to(heroBits, { opacity: 1, y: 0, duration: 0.8, ease: 'power3.out', stagger: 0.07, delay: 0.25, clearProps: 'transform' });
 
     $$('.sec, .band-h h2, .clash-band h2').forEach(function (h) {
       var s = split(h);

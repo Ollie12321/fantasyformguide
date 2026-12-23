@@ -1975,7 +1975,7 @@ async function init() {
   // played through three.js positional audio so the crowd surrounds a first-person camera and cars pass by
   function setupSound() {
     const btn = document.createElement('button'); btn.className = 'snd'; btn.type = 'button';
-    btn.setAttribute('aria-label', 'Turn stadium sound on'); btn.setAttribute('aria-pressed', 'false');
+    btn.setAttribute('aria-pressed', 'false');
     btn.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path class="w" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="x" d="M16 9l5 6M21 9l-5 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Sound</span>';
     canvas.parentElement.appendChild(btn);
     let listener = null, ready = null, B = {}, on = false;
@@ -2024,7 +2024,7 @@ async function init() {
     // sound is on unless the visitor has muted it; browsers only allow it to start after their first click, tap or key press
     const pref = () => localStorage.getItem('ffg_sound') !== '0';
     // until the browser lets audio play, the button says so honestly and pulses
-    const show = (v) => { const wait = !v && pref() && !armed; btn.setAttribute('aria-pressed', String(v)); btn.classList.toggle('wait', wait); btn.setAttribute('aria-label', v ? 'Mute stadium sound' : 'Turn stadium sound on'); btn.querySelector('span').textContent = v ? 'Sound on' : wait ? 'Tap for sound' : 'Muted'; };
+    const show = (v) => { const wait = !v && pref() && !armed; btn.setAttribute('aria-pressed', String(v)); btn.classList.toggle('wait', wait); btn.querySelector('span').textContent = v ? 'Sound on' : wait ? 'Tap for sound' : 'Muted'; };
     let armed = false;
     async function setOn(v, tell) {
       on = v; show(v);
