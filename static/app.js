@@ -13,6 +13,26 @@
   if (window.CustomWiggle) try { window.CustomWiggle.create('ffgShake', { wiggles: 6, type: 'easeOut' }); } catch (e) {}
 
   /* ---------- nav ---------- */
+  /* ---------- deadline calendar: pick Apple/Outlook (webcal) or Google */
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('.cal-link'); if (!a) return;
+    e.preventDefault();
+    var old = document.querySelector('.cal-pop'); if (old) { old.remove(); return; }
+    var pop = document.createElement('div'); pop.className = 'cal-pop';
+    pop.innerHTML = '<a href="' + a.getAttribute('data-gcal') + '" target="_blank" rel="noopener">Google Calendar</a><a href="' + a.getAttribute('href') + '">Apple, Outlook and others</a><a href="/deadlines.ics" download>Download the .ics file</a><small>Updates itself every gameweek. Reminder 2 hours before each deadline.</small>';
+    a.insertAdjacentElement('afterend', pop);
+    pop.addEventListener('click', function (ev) { if (ev.target.tagName === 'A') { if (!localStorage.getItem('ffg_cal')) { localStorage.setItem('ffg_cal', '1'); window.dispatchEvent(new CustomEvent('ffg:game', { detail: { pts: 10, why: 'Deadlines saved', badge: 'organised' } })); } setTimeout(function () { pop.remove(); }, 300); } });
+  });
+  /* menu dropdowns: tap or keyboard opens, outside tap or Esc closes (hover handled in CSS) */
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('.dd-b');
+    document.querySelectorAll('.dd.open').forEach(function (d) { if (!b || d !== b.parentNode) { d.classList.remove('open'); d.querySelector('.dd-b').setAttribute('aria-expanded', 'false'); } });
+    if (b) { var o = b.parentNode.classList.toggle('open'); b.setAttribute('aria-expanded', String(o)); }
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') document.querySelectorAll('.dd.open').forEach(function (d) { d.classList.remove('open'); }); });
+  /* offline support + "add to home screen" */
+  if ('serviceWorker' in navigator && location.protocol === 'https:') addEventListener('load', function () { navigator.serviceWorker.register('/sw.js').catch(function () {}); });
+  window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); window.__ffgInstall = e; window.dispatchEvent(new Event('ffg:installable')); });
   var burger = $('.burger'), nav = $('#nav');
   if (burger) burger.addEventListener('click', function () { burger.setAttribute('aria-expanded', nav.classList.toggle('open')); });
 

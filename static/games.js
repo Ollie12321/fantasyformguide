@@ -545,6 +545,20 @@ async function penalty(el) {
     kBody = world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 0, .35));
     world.createCollider(R.ColliderDesc.cuboid(.34, 1.02, .2).setTranslation(0, 1.02, 0).setRestitution(.35), kBody);
   });
+  // daily shootout: on /penalties/ the first round each day uses a keeper seeded by the date, the same for everyone
+  const now0 = new Date(), dayUTC = Date.UTC(now0.getFullYear(), now0.getMonth(), now0.getDate());
+  const dayNo = Math.max(1, Math.round((dayUTC - Date.UTC(2026, 11, 23)) / 864e5) + 1);
+  const DKEY = 'ffg_pk_daily', dailyOn = el.hasAttribute('data-daily');
+  const dailyDone = () => { try { const d = JSON.parse(localStorage.getItem(DKEY) || 'null'); return d && d.day === dayNo ? d : null; } catch (e) { return null; } };
+  let daily = dailyOn && !dailyDone();
+  const seeded = (n) => { let a = (dayNo * 2654435761 + n * 40503) >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
+  const modeEl = $('.pk-mode', el);
+  const showMode = () => {
+    if (!modeEl) return; const d = dailyDone();
+    modeEl.innerHTML = daily ? `<b>Daily Shootout #${dayNo}</b><span>Same keeper for everyone today. One go.</span>`
+      : d ? `<b>Practice</b><span>Today's daily: ${d.shots.filter(Boolean).length}/5 ${d.shots.map((x) => (x ? '⚽' : '❌')).join('')} · next one at midnight</span>` : `<b>Practice</b><span>Unlimited kicks</span>`;
+  };
+  showMode();
   // keeper state
   const K = { x: 0, y: 0, rot: 0, tx: 0, ty: 0, trot: 0, dive: 0, at: 1e9, celebrate: 0, sad: 0 };
   let st = 'aim', shots = [], shotAt = 0, info = {}, T = 0, aimV = new THREE.Vector3(0, 1.2, 0), acc = 0;
@@ -558,13 +572,14 @@ async function penalty(el) {
   });
   function shoot() {
     st = 'flight'; shotAt = T; info = { keeper: false, wood: false };
+    const rnd = daily ? seeded(shots.length + 1) : Math.random;
     const err = .14 + Math.abs(aimV.x) / GW * .16 + Math.max(0, aimV.y - 1.6) * .12;
-    const tx = aimV.x + (Math.random() - .5) * 2 * err, ty = Math.max(.11, aimV.y + (Math.random() - .5) * 2 * err);
+    const tx = aimV.x + (rnd() - .5) * 2 * err, ty = Math.max(.11, aimV.y + (rnd() - .5) * 2 * err);
     const vz = 25, t = (SPOT.z - 0) / vz;
     bBody.setTranslation({ x: SPOT.x, y: SPOT.y, z: SPOT.z }, true); bBody.setAngvel({ x: -18, y: (Math.random() - .5) * 8, z: 0 }, true);
     bBody.setLinvel({ x: (tx - SPOT.x) / t, y: (ty - SPOT.y + .5 * 9.81 * t * t) / t, z: -vz }, true);
     // keeper reads it, or doesn't
-    const r = Math.random(), side = Math.sign(tx) || 1;
+    const r = rnd(), side = Math.sign(tx) || 1;
     let dx; if (Math.abs(tx) < 1 ? r < .55 : r < .15) dx = 0; else if (r < .62) dx = side; else dx = -side;
     K.dive = dx; K.at = T + .13; K.tx = dx * Math.min(2.25, Math.max(.9, Math.abs(tx) - .5)); K.ty = dx ? Math.min(1.25, Math.max(.05, ty - .55)) : (ty > 1.5 ? .45 : 0); K.trot = dx ? -dx * Math.min(1.35, .55 + ty * .35) : 0;
     FX().play('kick', .7); msg.textContent = '';
@@ -586,6 +601,7 @@ async function penalty(el) {
       const prev = +(localStorage.getItem('ffg_pk_best') || 0), pb = n > prev; if (pb) localStorage.setItem('ffg_pk_best', n);
       msg.className = 'pk-msg ' + (n >= 4 ? 'good' : ''); msg.textContent = `${n} out of 5. ` + (n === 5 ? 'Perfect. Ice cold.' : n >= 4 ? 'Shootout winner.' : n >= 3 ? 'Not bad at all.' : 'The keeper had your number.') + (pb && prev ? ' New best!' : prev && !pb ? ` Your best: ${Math.max(prev, n)}/5.` : '');
       if (pb && prev) game({ pts: 10, why: 'New best' });
+      if (daily) { localStorage.setItem(DKEY, JSON.stringify({ day: dayNo, shots })); daily = false; game({ pts: 15, why: 'Daily shootout', badge: 'regular' }); msg.textContent = `Daily #${dayNo}: ${n}/5. ` + msg.textContent.split('. ').slice(1).join('. '); again.textContent = 'Practice mode'; }
       again.hidden = false; shareB.hidden = false; if (n === 5) { FX().celebrate && FX().celebrate(); game({ pts: 25, why: 'Five from five', badge: 'clinical' }); }
       return;
     }
@@ -596,14 +612,17 @@ async function penalty(el) {
     if (bBody) { bBody.setTranslation({ x: SPOT.x, y: SPOT.y, z: SPOT.z }, true); bBody.setLinvel({ x: 0, y: 0, z: 0 }, true); bBody.setAngvel({ x: 0, y: 0, z: 0 }, true); }
     ball.position.copy(SPOT); aim.visible = true; netPos.array.set(net0); netPos.needsUpdate = true; ripple = null;
   }
-  again.addEventListener('click', () => { shots = []; dots.forEach((d) => { d.className = ''; }); again.hidden = true; shareB.hidden = true; reset(); st = 'aim'; msg.className = 'pk-msg'; msg.textContent = 'Penalty 1 of 5. Pick your spot.'; });
+  again.addEventListener('click', () => { showMode(); shots = []; dots.forEach((d) => { d.className = ''; }); again.hidden = true; shareB.hidden = true; reset(); st = 'aim'; msg.className = 'pk-msg'; msg.textContent = 'Penalty 1 of 5. Pick your spot.'; });
   shareB.addEventListener('click', () => {
     const sh = SH(); if (!sh) return; const n = shots.filter(Boolean).length;
-    const c = sh.drawCard({ kicker: 'Penalty shootout', title: n === 5 ? 'Ice cold' : n >= 4 ? 'Winner' : 'Shootout', score: `${n}/5`, url: 'fantasyformguide.com', draw: (g, F, Wd) => {
+    const c = sh.drawCard({ kicker: dailyDone() && dailyDone().shots.join() === shots.join() ? `Daily Shootout #${dayNo}` : 'Penalty shootout', title: n === 5 ? 'Ice cold' : n >= 4 ? 'Winner' : 'Shootout', score: `${n}/5`, url: 'fantasyformguide.com', draw: (g, F, Wd) => {
       shots.forEach((s, i) => { const x = Wd / 2 + (i - 2) * 170; g.fillStyle = s ? '#0fa356' : '#ff5a1f'; g.beginPath(); g.arc(x, 680, 62, 0, 7); g.fill(); g.fillStyle = '#fff'; g.font = F(900, 64); g.textAlign = 'center'; g.fillText(s ? '✓' : '✕', x, 702); });
       g.fillStyle = '#0b1a12'; g.font = F(800, 44); g.fillText(location.pathname === '/penalties/' ? 'Can you beat it?' : 'Found a missing page, took five penalties', Wd / 2, 880); g.textAlign = 'left';
     } });
-    sh.shareImage(c, `I scored ${n}/5 in the Fantasy Form Guide penalty shootout. Your go: https://fantasyformguide.com/penalties/`, 'ffg-penalties.png');
+    const d = dailyDone(), grid = shots.map((x) => (x ? '⚽' : '❌')).join('');
+    const text = d && d.shots.join() === shots.join() ? `Daily Shootout #${dayNo} ${n}/5\n${grid}\nSame keeper for everyone today: https://fantasyformguide.com/penalties/`
+      : `I scored ${n}/5 in the Fantasy Form Guide penalty shootout. Your go: https://fantasyformguide.com/penalties/`;
+    sh.shareImage(c, text, 'ffg-penalties.png');
   });
   msg.textContent = 'Penalty 1 of 5. Pick your spot.';
   const ease = (x) => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
@@ -735,7 +754,7 @@ async function kicks(el) {
     if (ok) { FX().play('goal_roar', .45); FX().pop && FX().pop(innerWidth / 2, innerHeight * .4, 50, true); game({ pts: 3, why: 'Over!' }); } else FX().play('sigh', .5);
     setTimeout(() => {
       n++;
-      if (n >= 5) { const k = made.filter(Boolean).length; st = 'over'; msg.className = 'ck-msg ' + (k >= 4 ? 'good' : ''); msg.textContent = `${k} from 5. ` + (k === 5 ? 'Perfect off the tee.' : k >= 4 ? 'International class.' : k >= 3 ? 'Decent day with the boot.' : 'Hand the tee to someone else.'); again.hidden = false; shareB.hidden = false; if (k === 5) { FX().celebrate && FX().celebrate(); game({ pts: 25, why: 'Five from five', badge: 'boot' }); } return; }
+      if (n >= 5) { const k = made.filter(Boolean).length; st = 'over'; if (k > +(localStorage.getItem('ffg_ck_best') || 0)) localStorage.setItem('ffg_ck_best', k); msg.className = 'ck-msg ' + (k >= 4 ? 'good' : ''); msg.textContent = `${k} from 5. ` + (k === 5 ? 'Perfect off the tee.' : k >= 4 ? 'International class.' : k >= 3 ? 'Decent day with the boot.' : 'Hand the tee to someone else.'); again.hidden = false; shareB.hidden = false; if (k === 5) { FX().celebrate && FX().celebrate(); game({ pts: 25, why: 'Five from five', badge: 'boot' }); } return; }
       setup();
     }, 2100);
   }

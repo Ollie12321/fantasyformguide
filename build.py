@@ -17,7 +17,7 @@ import re
 import shutil
 import sys
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -98,6 +98,8 @@ def match_card(fx, teams, quality):
 
 GOAL_PTS = {1: 10, 2: 6, 3: 5, 4: 4}
 CS_PTS = {1: 4, 2: 4, 3: 1, 4: 0}
+CAL_WEBCAL = "webcal://fantasyformguide.com/deadlines.ics"
+CAL_GOOGLE = "https://calendar.google.com/calendar/render?cid=webcal%3A%2F%2Ffantasyformguide.com%2Fdeadlines.ics"
 INDEXNOW_KEY = "21261028a20093962e4283ad83c6e038"
 HOME_ADV, AWAY_ADV = 1.10, 0.90
 MIN_MINUTES = 360
@@ -272,15 +274,22 @@ def esc(s):
 
 NAV = [
     ("/", "This week"),
-    ("/captain-clash/", "Captain Clash"),
-    ("/guess/", "Guess the Player"),
-    ("/penalties/", "Penalties"),
-    ("/captains/", "Captains"),
-    ("/players/", "Projections"),
-    ("/squad-builder/", "Squad Builder"),
-    ("/fixtures/", "Fixtures"),
+    ("Picks", [
+        ("/captains/", "Captains", "Top 25 ranked for this gameweek"),
+        ("/players/", "Projections", "Expected points for every player"),
+        ("/fixtures/", "Fixtures", "The next six gameweeks, rated"),
+        ("/squad-builder/", "Squad Builder", "Build your 15 on a 3D pitch"),
+        ("/gameweek-preview/", "Gameweek preview", "Captains, fixtures and differentials"),
+    ]),
+    ("Games", [
+        ("/games/", "All games", "Your scores and streaks in one place"),
+        ("/penalties/", "Daily shootout", "Five penalties, same keeper for everyone"),
+        ("/captain-clash/", "Captain Clash", "Call three head-to-heads"),
+        ("/guess/", "Guess the Player", "Daily mystery player puzzle"),
+    ]),
     ("/fantasy-sites/", "Fantasy sites"),
 ]
+NAV_FLAT = [(h, l) for h, l in NAV if isinstance(l, str)] + [(h, l) for _, g in NAV if isinstance(g, list) for h, l, _d in g]
 
 ICONS = {
     "football": '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 7.6l4.2 3-1.6 4.9H9.4l-1.6-4.9z"/><path d="M12 7.6V2.6M16.2 10.6l4.7-1.4M14.6 15.5l2.9 4M9.4 15.5l-2.9 4M7.8 10.6L3.1 9.2"/></svg>',
@@ -297,16 +306,22 @@ SPORTS = [
 def sport_bar(path):
     cur = "rugby" if path.startswith("/six-nations/") else "f1" if path.startswith("/f1/") else "football"
     pills = "".join(
-        f'<a class="sp{" on" if key == cur else ""}" href="{href}"{" aria-current=\"true\"" if key == cur else ""}>{ICONS[key]}<span>{label}</span><small class="{"live" if live else ""}">{note}</small></a>'
+        f'<a class="sp{" on" if key == cur else ""}{" sp-soon" if not live and key != cur else ""}" href="{href}"{" aria-current=\"true\"" if key == cur else ""}>{ICONS[key]}<span>{label}</span><small class="{"live" if live else ""}">{note}</small></a>'
         for key, href, label, note, live in SPORTS
     )
     return f'<div class="sports"><div class="shell sports-in" role="navigation" aria-label="Sport">{pills}</div></div>'
 
 
 def page(path, title, desc, body, bodyclass=""):
-    nav = "".join(
-        f'<a href="{href}"{" aria-current=\"page\"" if href == path else ""}>{esc(label)}</a>' for href, label in NAV
-    )
+    def nav_item(item):
+        a, b = item
+        if isinstance(b, str):
+            return f'<a href="{a}"{" aria-current=\"page\"" if a == path else ""}>{esc(b)}</a>'
+        cur = any(h == path for h, _l, _d in b)
+        links = "".join(f'<a href="{h}"{" aria-current=\"page\"" if h == path else ""}><b>{esc(l)}</b><small>{esc(d)}</small></a>' for h, l, d in b)
+        return (f'<div class="dd{" cur" if cur else ""}{" dd-games" if a == "Games" else ""}"><button class="dd-b" type="button" aria-expanded="false">{esc(a)}<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3"/></svg></button>'
+                f'<div class="dd-m">{links}</div></div>')
+    nav = "".join(nav_item(i) for i in NAV)
     ga = ""
     if GA_ID:
         ga = f"""<script>
@@ -792,7 +807,8 @@ def build(cache=False):
     <p class="lede">Who to captain, who to sign and who nobody else has spotted. Every number comes from expected goals, minutes and fixture strength, rebuilt twice a day.</p>
     <p class="dl-label">Deadline · {esc(deadline_txt)}</p>
     {flip_clock(nxt['deadline_time'])}
-    <div class="cta-row"><a class="btn hot" href="/captain-clash/">Play Captain Clash</a><a class="btn ghost" href="/guess/">Today's player puzzle</a></div>
+    <a class="cal-link" href="{CAL_WEBCAL}" data-gcal="{CAL_GOOGLE}">＋ Add every deadline to my calendar</a>
+    <div class="cta-row"><a class="btn hot" href="/captains/">See the captain picks</a><a class="btn ghost" href="/games/">Play today's games</a></div>
   </div>
 </section>
 
@@ -1062,6 +1078,29 @@ def build(cache=False):
                   {"k": "soon", "a": "FANTASY", "b": "F1 FANTASY", "d": "MAR 2027", "c": "#c3122d", "c2": "#ff4d2e"}, LIGHTS), "sport-soon"))
 
     # ---- static pages
+    # ---- games hub: every game in one place, with your own best scores (read from this browser)
+    GAMES_LIST = [
+        ("/penalties/", "pk", "Daily shootout", "Five penalties against the same keeper as everyone else today. New every midnight.", "Take your penalties"),
+        ("/captain-clash/", "cc", "Captain Clash", f"Three FPL head-to-heads for Gameweek {gw}. Call who outscores who and build a streak.", "Make your calls"),
+        ("/guess/", "gp", "Guess the Player", "Name the mystery Premier League player in six guesses. New puzzle every day.", "Play today's puzzle"),
+        ("/squad-builder/", "sb", "Squad Builder", "Build your 15 on a 3D pitch and get it rated against our projections.", "Build your squad"),
+        ("/six-nations/", "ck", "Conversion kicks", "Five kicks from the touchline with wind. Rugby's toughest test of nerve.", "Take a kick"),
+        ("/f1/", "lo", "Lights out", "Five red lights, then go. How fast are your reactions off the line?", "Test your reactions"),
+    ]
+    cards = "".join(f'<a class="gh-card gh-{k}" href="{href}"><span class="gh-k">{"Daily" if k in ("pk", "gp") else "Weekly" if k == "cc" else "Any time"}</span><h2>{esc(t)}</h2><p>{esc(d)}</p><span class="gh-st" data-st="{k}">&nbsp;</span><span class="gh-go">{esc(go)} →</span></a>' for href, k, t, d, go in GAMES_LIST)
+    hub_js = """<script>(function(){var g=function(k,d){try{var v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}};
+var n=new Date(),day=Math.max(1,Math.round((Date.UTC(n.getFullYear(),n.getMonth(),n.getDate())-Date.UTC(2026,11,23))/864e5)+1),GW=%d,st={};
+var pd=g('ffg_pk_daily',null),pb=g('ffg_pk_best',0);st.pk=pd&&pd.day===day?'Today: '+pd.shots.filter(Boolean).length+'/5 '+pd.shots.map(function(x){return x?'\u26bd':'\u274c'}).join(''):'Not played today'+(pb?' · best '+pb+'/5':'');
+var cp=(g('ffg_clash',{})||{})[GW]||[];var made=cp.filter(function(x){return x!=null}).length;st.cc=made?made+'/3 calls made for GW'+GW:'No calls yet this gameweek';
+var gs=g('ffg_guess_stats',null),gd=g('ffg_guess',null);st.gp=(gd&&gd.done?(gd.won?'Solved today':'Stumped today'):'Not played today')+(gs&&gs.streak?' · streak '+gs.streak:'');
+var sq=g('ffg_squad',null),c=0;if(sq)for(var k in sq)if(sq[k]&&sq[k].length)c+=sq[k].length;st.sb=c?c+'/15 players picked':'Squad not started';
+var ck=g('ffg_ck_best',0);st.ck=ck?'Best '+ck+'/5':'No kicks yet';var lo=g('ffg_lights',0);st.lo=lo?'Best '+(lo/1000).toFixed(3)+'s':'Not tried yet';
+document.querySelectorAll('[data-st]').forEach(function(e){e.textContent=st[e.getAttribute('data-st')]||''})})()</script>""" % gw
+    write("/games/", page("/games/", f"Free Football, Rugby and F1 Games | {SITE_NAME}",
+                          "Free daily games for fantasy fans: a penalty shootout, Captain Clash, Guess the Player, conversion kicks and an F1 reaction test. No sign-up.",
+                          page_head("Free games · no sign-up", "Matchday <em>games</em>", "Quick games that earn you form points and badges. Daily ones reset at midnight, so come back tomorrow for a new one.")
+                          + f'<section class="gh-grid">{cards}</section>' + hub_js, "game"))
+
     write("/about/", page("/about/", f"About and Method | {SITE_NAME}",
                           "How Fantasy Form Guide works: a model built on expected goals, expected assists, minutes and fixture strength.",
                           vis_head("engine", None, "About", "No hunches. Just numbers.", "Fantasy Form Guide turns public football data into simple fantasy picks, and explains every one. Tap the machine to run the model.") + """
@@ -1100,10 +1139,10 @@ def build(cache=False):
  </div>
  <div class="pk-foot ck-foot"><button class="btn hot pk-again" hidden>Go again</button><button class="chip pk-share" data-share-img="penalty" hidden>Share my score</button><a class="btn ghost" href="/">This week's picks</a></div>
 </section>'''
-    write("/penalties/", page("/penalties/", f"Penalty Shootout: Free 3D Football Game | {SITE_NAME}",
+    write("/penalties/", page("/penalties/", f"Daily Penalty Shootout: Free 3D Football Game | {SITE_NAME}",
                               "Take five penalties against a diving keeper in this free 3D football game. Beat your best, earn the Clinical badge and share your score. No sign-up.",
-                              page_head("Free game · beat your best", "Penalty <em>shootout</em>", "Five kicks. One keeper. Aim with your mouse or finger and tap to shoot. Score all five for the Clinical badge.")
-                              + PK_GAME + '''
+                              page_head("Free game · new every day", "Daily <em>shootout</em>", "Five kicks against the same keeper as everyone else today. One go, then share your score. After that, practise as much as you like.")
+                              + PK_GAME.replace('data-game="penalty">', 'data-game="penalty" data-daily><div class="pk-mode"></div>', 1) + '''
 <section class="panel howto"><h2>How to score</h2><ul>
 <li>Move your mouse or finger to aim. The lower and closer to a post, the harder it is to save.</li>
 <li>Tap or click to shoot. The keeper guesses a side, so keep him guessing.</li>
@@ -1123,6 +1162,43 @@ def build(cache=False):
                  + "".join(f"<url><loc>{SITE_URL}{p}</loc><lastmod>{today}</lastmod></url>" for p in pages) + "</urlset>")
     with open(os.path.join(OUT, "robots.txt"), "w") as fh:
         fh.write(f"User-agent: *\nAllow: /\nSitemap: {SITE_URL}/sitemap.xml\n")
+    # deadline calendar: subscribers' calendars refresh this file, so every new gameweek appears on its own
+    def ics_t(d): return d.strftime("%Y%m%dT%H%M%SZ")
+    stamp_ics = ics_t(datetime.now(timezone.utc))
+    vev = []
+    for e in events:
+        if not e.get("deadline_time") or e.get("finished"):
+            continue
+        dl = datetime.fromisoformat(e["deadline_time"].replace("Z", "+00:00"))
+        vev.append("\r\n".join([
+            "BEGIN:VEVENT", f"UID:fpl-gw{e['id']}-deadline@fantasyformguide.com", f"DTSTAMP:{stamp_ics}",
+            f"DTSTART:{ics_t(dl - timedelta(minutes=30))}", f"DTEND:{ics_t(dl)}",
+            f"SUMMARY:FPL Gameweek {e['id']} deadline", f"URL:{SITE_URL}/captains/",
+            f"DESCRIPTION:Transfers and captain lock at the deadline. This week's picks: {SITE_URL}/captains/",
+            "BEGIN:VALARM", "ACTION:DISPLAY", f"DESCRIPTION:FPL Gameweek {e['id']} deadline in 2 hours", "TRIGGER:-PT90M", "END:VALARM",
+            "END:VEVENT"]))
+    with open(os.path.join(OUT, "deadlines.ics"), "w", newline="") as fh:
+        def fold(block): return "\r\n".join("\r\n ".join(ln[i:i + 73] for i in range(0, len(ln), 73)) if len(ln) > 75 else ln for ln in block.split("\r\n"))
+        fh.write(fold("\r\n".join(["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Fantasy Form Guide//FPL deadlines//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
+                               "X-WR-CALNAME:FPL deadlines (Fantasy Form Guide)", "X-PUBLISHED-TTL:PT12H", "REFRESH-INTERVAL;VALUE=DURATION:PT12H"] + vev + ["END:VCALENDAR"])) + "\r\n")
+    # service worker: lets phones save the site as an app and open it offline.
+    # Pages: network first (always fresh), cached copy if offline. Versioned files: cache first.
+    with open(os.path.join(OUT, "sw.js"), "w") as fh:
+        fh.write("""const V = 'ffg-%s';
+self.addEventListener('install', (e) => { e.waitUntil(caches.open(V).then((c) => c.addAll(['/', '/games/', '/captains/'])).catch(() => {})); self.skipWaiting(); });
+self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== V).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
+self.addEventListener('fetch', (e) => {
+  const r = e.request; if (r.method !== 'GET') return;
+  const u = new URL(r.url);
+  if (r.mode === 'navigate') {
+    e.respondWith(fetch(r).then((res) => { const cp = res.clone(); if (res.ok) caches.open(V).then((c) => c.put(r, cp)).catch(() => {}); return res; })
+      .catch(() => caches.match(r).then((m) => m || caches.match('/'))));
+    return;
+  }
+  const pinned = (u.origin === location.origin && (u.pathname.startsWith('/static/') && u.search)) || u.hostname === 'cdn.jsdelivr.net';
+  if (pinned) e.respondWith(caches.match(r).then((m) => m || fetch(r).then((res) => { if (res.ok) { const cp = res.clone(); caches.open(V).then((c) => c.put(r, cp)).catch(() => {}); } return res; })));
+});
+""" % ASSET_V)
     # IndexNow key (public by design): lets Bing and others accept our URL pings
     with open(os.path.join(OUT, INDEXNOW_KEY + ".txt"), "w") as fh:
         fh.write(INDEXNOW_KEY)

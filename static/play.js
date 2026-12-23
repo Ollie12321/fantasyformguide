@@ -33,6 +33,8 @@
     quickdraw: ['🚦', 'Quick draw', 'Lights-out reaction under 0.25s'],
     clinical: ['🥅', 'Clinical', 'Scored all five penalties'],
     boot: ['🏉', 'Golden boot', 'Kicked all five conversions'],
+    organised: ['📅', 'Organised', 'Put every deadline in your calendar'],
+    regular: ['🎟️', 'Regular', 'Played the daily shootout'],
   };
   var CHALLENGES = [['clash', 'Make a Captain Clash call', '/captain-clash/'], ['guess', "Play today's Guess the Player", '/guess/'], ['captains', 'Check the captain picks', '/captains/']];
   var MAIN = ['/', '/captain-clash/', '/guess/', '/captains/', '/players/', '/squad-builder/', '/fixtures/'];
@@ -107,11 +109,11 @@
   }
 
   // ---------- floating "+10" where the points were earned
-  function floater(txt, x, y, gold) {
+  function floater(txt, x, y, gold, short) {
     var el = document.createElement('div'); el.className = 'xp-float' + (gold ? ' gold' : ''); el.textContent = txt;
     body.appendChild(el); var w = el.offsetWidth; el.style.left = Math.max(w / 2 + 10, Math.min(innerWidth - w / 2 - 10, x)) + 'px'; el.style.top = Math.max(90, Math.min(innerHeight - 30, y)) + 'px';
     var g = G();
-    if (g && !reduce) g.fromTo(el, { y: 0, scale: .6, opacity: 0 }, { y: -70, scale: 1, opacity: 1, duration: .5, ease: 'back.out(2.5)', onComplete: function () { g.to(el, { y: -110, opacity: 0, duration: .6, delay: .35, ease: 'power2.in', onComplete: function () { el.remove(); } }); } });
+    if (g && !reduce) g.fromTo(el, { y: 0, scale: .6, opacity: 0 }, { y: short ? -24 : -70, scale: 1, opacity: 1, duration: .5, ease: 'back.out(2.5)', onComplete: function () { g.to(el, { y: short ? -40 : -110, opacity: 0, duration: .6, delay: .35, ease: 'power2.in', onComplete: function () { el.remove(); } }); } });
     else setTimeout(function () { el.remove(); }, 1200);
   }
 
@@ -149,7 +151,10 @@
       '<h3>Today\'s challenges <small>' + nDone + '/3 · all three = +50</small></h3>' + ch +
       '<h3>Badges <small>' + Object.keys(S.badges).length + '/' + Object.keys(BADGES).length + '</small></h3><div class="xp-bs">' + bd + '</div>' +
       '<label class="xp-snd"><input type="checkbox"' + (snd.on && S.ui ? ' checked' : '') + '> Matchday sounds</label>' +
+      (window.__ffgInstall ? '<button class="chip xp-inst" type="button">📲 Add FFG to your home screen</button>' : (/iP(hone|ad)/.test(navigator.userAgent) && !navigator.standalone ? '<p class="xp-fine">📲 Keep it on your phone: tap Share, then Add to Home Screen.</p>' : '')) +
       '<p class="xp-fine">Points live in this browser only. No account, nothing to sign up for.</p>';
+    var ib = panel.querySelector('.xp-inst');
+    if (ib) ib.addEventListener('click', function () { var p = window.__ffgInstall; if (!p) return; p.prompt(); p.userChoice.then(function (c) { if (c.outcome === 'accepted') { window.__ffgInstall = null; award(20, 'On your home screen'); renderPanel(); } }); });
     var cb = panel.querySelector('.xp-snd input');
     cb.addEventListener('change', function () { S.ui = cb.checked; save(); window.dispatchEvent(new CustomEvent('ffg:sound', { detail: cb.checked })); });
     var g = G(), nm = panel.querySelector('.xp-name');
@@ -172,10 +177,10 @@
   function next() {
     var a = queue.shift(); if (!a) { busy = false; return; } busy = true;
     var pts = a[0], why = a[1], r = pill.getBoundingClientRect();
-    var x = a[2] == null ? r.left + r.width / 2 : a[2], y = a[3] == null ? r.bottom + 30 : a[3];
+    var fromPill = a[2] == null, x = fromPill ? r.left + r.width / 2 : a[2], y = a[3] == null ? r.bottom + 100 : a[3];
     var lucky = pts >= 5 && Math.random() < .1; if (lucky) pts *= 2;
     var before = lvlOf(S.xp); S.xp += pts; save();
-    floater('+' + pts + (lucky ? ' · double!' : '') + (why ? '  ' + why : ''), x, y, lucky);
+    floater('+' + pts + (lucky ? ' · double!' : '') + (why ? '  ' + why : ''), x, y, lucky, fromPill);
     play(lucky ? 'ui_levelup' : 'ui_coin', lucky ? .35 : .4, lucky ? 1.3 : 1 + Math.random() * .1); buzz(lucky ? [10, 40, 10] : 8); swell(lucky ? .16 : .09, lucky ? 1.8 : .9);
     if (lucky) pop(x, y, 40, true);
     var g = G(), o = { v: shownXp };
@@ -222,18 +227,21 @@
   if (S.pokes.day !== today) S.pokes = { day: today, n: 0 };
   renderPill();
   var path = location.pathname;
+  // arrival rewards: added up into one +points, shown once the page has settled
   setTimeout(function () {
+    var lp = 0, lw = [];
     if (S.last !== today) {
       S.streak = S.last === yest ? S.streak + 1 : 1; S.best = Math.max(S.best, S.streak); S.last = today; save();
-      award(20 + Math.min(S.streak, 7) * 5, S.streak > 1 ? 'Day ' + S.streak + ' streak' : 'Daily check-in');
+      lp += 20 + Math.min(S.streak, 7) * 5; lw.push(S.streak > 1 ? 'Day ' + S.streak + ' streak' : 'Daily check-in');
       if (S.streak >= 3) badge('hot3'); if (S.streak >= 7) badge('hot7');
       var h = new Date().getHours(); if (h < 4) badge('owl'); else if (h < 7) badge('early');
     }
-    if (!S.pages[path]) { S.pages[path] = 1; save(); if (MAIN.indexOf(path) > -1 || path.indexOf('/players/') === 0) award(5, 'New page'); }
+    if (!S.pages[path]) { S.pages[path] = 1; save(); if (MAIN.indexOf(path) > -1 || path.indexOf('/players/') === 0) { lp += 5; if (!lw.length) lw.push('New page'); } }
     if (MAIN.every(function (p) { return S.pages[p]; })) badge('explorer');
-    if (/^\/players\/[^/]+\/$/.test(path) && !S.seenPlayers[path]) { S.seenPlayers[path] = 1; S.players = (S.players || 0) + 1; save(); award(3, 'Scouted'); if (S.players >= 10) badge('scout'); }
+    if (/^\/players\/[^/]+\/$/.test(path) && !S.seenPlayers[path]) { S.seenPlayers[path] = 1; S.players = (S.players || 0) + 1; save(); lp += 3; if (!lw.length) lw.push('Scouted'); if (S.players >= 10) badge('scout'); }
+    if (lp) award(lp, lw[0]);
     if (path === '/captains/') challenge('captains');
-  }, 900);
+  }, 2200);
 
   // ---------- events from the games and the 3D scenes
   window.addEventListener('ffg:clash', function (e) { if (!e.detail || !e.detail.burst) return; var b = document.activeElement, r = b && b.getBoundingClientRect ? b.getBoundingClientRect() : null; award(10, 'Captain call', r ? r.left + r.width / 2 : null, r ? r.top : null); badge('first_call'); challenge('clash'); });
