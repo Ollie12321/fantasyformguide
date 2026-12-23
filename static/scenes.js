@@ -675,6 +675,11 @@ async function init() {
   }
   if (CLIP) { window.__clipFrame = (t) => frame(t); cv.classList.add('live'); window.__clipReady = true; return; }
   if (reduce) { frame(8); cv.classList.add('live'); return; }
+  // compile every shader off the main thread first (KHR_parallel_shader_compile), then draw the first
+  // frames while the canvas is still invisible behind the poster, so the page never freezes on reveal
+  try { await renderer.compileAsync(scene, camera); } catch (e) {}
+  await new Promise((r) => requestAnimationFrame(r));
+  frame(); await new Promise((r) => setTimeout(r, 30)); frame();
   renderer.setAnimationLoop(() => { if (visible && !document.hidden) frame(); });
-  cv.classList.add('live');
+  requestAnimationFrame(() => cv.classList.add('live'));
 }

@@ -351,7 +351,7 @@ async function init() {
     board(PH - 6, -(PW / 2 + 2.6), 0, Math.PI / 2);
     board(PH - 6, PW / 2 + 2.6, 0, -Math.PI / 2);
     {
-      const SW = 13, SH = SW * 9 / 16, g = new THREE.Group(), live = tier === 'high' && !small;
+      const SW = 12, SH = SW * 9 / 16, g = new THREE.Group(), live = tier === 'high' && !small;
       const rt = live ? new THREE.WebGLRenderTarget(512, 288, { samples: 2 }) : null;
       const still = tex(512, 288, (c, w, h) => { const gr = c.createLinearGradient(0, 0, w, h); gr.addColorStop(0, '#0fa356'); gr.addColorStop(1, '#0b1a12'); c.fillStyle = gr; c.fillRect(0, 0, w, h); c.fillStyle = '#fff'; c.textAlign = 'center'; c.font = '900 54px "Archivo", sans-serif'; c.fillText('FANTASY', w / 2, 120); c.fillStyle = '#c8f53c'; c.font = 'italic 900 54px "Archivo", sans-serif'; c.fillText('FORM GUIDE', w / 2, 182); });
       const scrM = new THREE.MeshBasicMaterial({ map: live ? rt.texture : still, color: new THREE.Color(.92, .92, .92), fog: false });
@@ -363,7 +363,8 @@ async function init() {
       let lastS = '';
       const drawStrip = (tag) => { const c = sbT.image.getContext('2d'), w = 1024, h = 96, key = SB.s.join('-') + tag; if (key === lastS) return; lastS = key; c.fillStyle = '#0b1a12'; c.fillRect(0, 0, w, h); c.font = '900 56px "Archivo", sans-serif'; c.textBaseline = 'middle'; c.fillStyle = SB.cols[0]; c.fillRect(0, 0, 14, h); c.fillStyle = SB.cols[1]; c.fillRect(w - 14, 0, 14, h); c.fillStyle = '#fff'; c.textAlign = 'left'; c.fillText(SB.names[0], 40, 52); c.textAlign = 'right'; c.fillText(SB.names[1], w - 40, 52); c.textAlign = 'center'; c.fillStyle = '#c8f53c'; c.fillText(SB.s[0] + ' - ' + SB.s[1], w / 2, 52); if (tag) { c.fillStyle = '#ff5a1f'; c.font = '900 30px "Archivo", sans-serif'; c.fillText(tag, w / 2 + 190, 52); } sbT.needsUpdate = true; };
       [-SW / 2 + 1, SW / 2 - 1].forEach((x) => { const leg = new THREE.Mesh(new THREE.CylinderGeometry(.22, .3, 8, 8), steel); leg.position.set(x, -SH / 2 - 5.5, -.4); g.add(leg); });
-      g.position.set(PW / 2 - 1, FRONT + ROWS * RISE + SH / 2 - 1.4, -(PH / 2 + 4.2 + ROWS * DEPTH * .75)); g.rotation.y = -.26; scene.add(g);
+      // in the far-right corner between the two stands, angled at the hero camera, so it stays in frame on every screen shape
+      g.position.set(PW / 2 + 8.75, 7, -(PH / 2 + 5.5)); g.rotation.y = -.5; scene.add(g);
       const tvCam = new THREE.PerspectiveCamera(38, 16 / 9, .5, 260), tvLook = new THREE.Vector3(), tvPos = new THREE.Vector3();
       let fN = 0;
       bigScreen = {
@@ -797,7 +798,7 @@ async function init() {
       if (!director.cur && !director.pending && !replay) {
         const k = teams[1 - p.team][0], r = rnd();
         if (r < .3) povCut(k, 'KEEPER CAM', 2.3, now, (v) => v.set(bp.x, Math.max(.5, bp.y), bp.z));
-        else if (r < .55) { const sx = p.d; camCut({ label: '', until: now + 2.2, fov: [32, 50], place(pos, look) { pos.set(sx * (HX + 9), 2.4, P(p).z * .15 + 1.2); dirTgt.set(bp.x, Math.max(.4, bp.y), bp.z); if (!this.look) this.look = dirTgt.clone(); else this.look.lerp(dirTgt, .2); look.copy(this.look); } }); }
+        else if (r < .55) { const sx = p.d; camCut({ label: '', until: now + 2.2, fov: [42, 58], place(pos, look) { pos.set(sx * (HX + 2.05), 2.1, P(p).z * .15 + 1.2); dirTgt.set(bp.x, Math.max(.4, bp.y), bp.z); if (!this.look) this.look = dirTgt.clone(); else this.look.lerp(dirTgt, .2); look.copy(this.look); } }); }
       }
     }
     function dead() { // ball out of play: throw-in, corner or goal kick, and the linesman's flag goes up
@@ -1070,7 +1071,8 @@ async function init() {
       const behind = rnd() < .6, s = gi.s;
       replay = { t: gi.g - 2.5, to: gi.g + .8, speed: .5, label: 'REPLAY', look: new THREE.Vector3(s * HX, 1, gi.z),
         place(cam, lk) {
-          if (behind) { cam.set(s * (HX + 7.5), 2.3, gi.z * .3 + 2.2); camOv.fov = wideNow ? 30 : 48; }
+          // just behind the net, in front of the advertising boards (further back is inside the end stand)
+          if (behind) { cam.set(s * (HX + 2.05), 1.9, gi.z * .3 + 1.4); camOv.fov = wideNow ? 40 : 56; }
           else { cam.set(s * (HX - 13), 1.5, HZ + 4); camOv.fov = wideNow ? 26 : 44; }
           lk.lerp(ball.position, .18);
         },
@@ -1967,8 +1969,13 @@ async function init() {
   }
   if (Q.has('debug')) window.__s = { scene, THREE, camera, renderer, get composer() { return composer; }, get bigScreen() { return bigScreen; } };
   if (reduce) { frame(); canvas.classList.add('live'); return; }
+  // compile every shader off the main thread first (KHR_parallel_shader_compile), then draw the first
+  // frames while the canvas is still invisible behind the poster, so the page never freezes on reveal
+  try { await renderer.compileAsync(scene, camera); } catch (e) {}
+  await new Promise((r) => requestAnimationFrame(r));
+  frame(); await new Promise((r) => setTimeout(r, 30)); frame();
   renderer.setAnimationLoop(() => { if (visible && !document.hidden) frame(); });
-  canvas.classList.add('live');
+  requestAnimationFrame(() => canvas.classList.add('live'));
   setupSound();
 
   // ---------- sound (off until the visitor turns it on): real CC0 recordings (static/audio/CREDITS.txt),
