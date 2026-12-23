@@ -49,3 +49,15 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  indexnow:
+    # once a day, after the morning deploy, tell Bing and other IndexNow engines the pages have fresh numbers
+    needs: deploy
+    if: github.event.schedule == '15 6 * * *' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sleep 60 && python indexnow.py

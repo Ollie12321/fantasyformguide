@@ -98,6 +98,7 @@ def match_card(fx, teams, quality):
 
 GOAL_PTS = {1: 10, 2: 6, 3: 5, 4: 4}
 CS_PTS = {1: 4, 2: 4, 3: 1, 4: 0}
+INDEXNOW_KEY = "21261028a20093962e4283ad83c6e038"
 HOME_ADV, AWAY_ADV = 1.10, 0.90
 MIN_MINUTES = 360
 
@@ -1107,6 +1108,9 @@ def build(cache=False):
                  + "".join(f"<url><loc>{SITE_URL}{p}</loc><lastmod>{today}</lastmod></url>" for p in pages) + "</urlset>")
     with open(os.path.join(OUT, "robots.txt"), "w") as fh:
         fh.write(f"User-agent: *\nAllow: /\nSitemap: {SITE_URL}/sitemap.xml\n")
+    # IndexNow key (public by design): lets Bing and others accept our URL pings
+    with open(os.path.join(OUT, INDEXNOW_KEY + ".txt"), "w") as fh:
+        fh.write(INDEXNOW_KEY)
     with open(os.path.join(OUT, "CNAME"), "w") as fh:
         fh.write("fantasyformguide.com\n")
     open(os.path.join(OUT, ".nojekyll"), "w").close()
