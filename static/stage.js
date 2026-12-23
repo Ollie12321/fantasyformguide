@@ -3,7 +3,7 @@ const canvas = document.getElementById('stage');
 if (canvas) init().catch((e) => { console.warn('stage', e); canvas.remove(); });
 
 async function init() {
-  const THREE = await import('https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js');
+  const THREE = await import('three');
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const small = innerWidth <= 900;
   const SCENE = canvas.dataset.scene || 'football';
@@ -23,7 +23,9 @@ async function init() {
   scene.fog = new THREE.Fog(0xe2f1f6, 80, 200);
   const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 420);
   const updaters = [];
-  const uTime = { value: 0 };
+  const uTime = { value: 0 }, uHype = { value: 0 };
+  let hypeUntil = -9;
+  const roar = (s = 4) => { hypeUntil = uTime.value + s; };
 
   // ---------- light: a bright afternoon
   scene.add(new THREE.HemisphereLight(0xd8f1ff, 0x4a8a3c, 1.25));
@@ -55,11 +57,11 @@ async function init() {
   const crowdMat = (stretch, lift) => {
     const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .8 });
     m.onBeforeCompile = (sh) => {
-      sh.uniforms.uTime = uTime;
-      sh.vertexShader = 'attribute float aPhase;\nattribute float aWave;\nuniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      sh.uniforms.uTime = uTime; sh.uniforms.uHype = uHype;
+      sh.vertexShader = 'attribute float aPhase;\nattribute float aWave;\nuniform float uTime;\nuniform float uHype;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
         float wv = pow(max(0.0, sin(aWave * 6.2832 * 2.0 - uTime * 1.15)), 16.0);
-        float cyc = fract(uTime * (0.32 + aPhase * 0.25) + aPhase * 7.0);
-        float jp = step(0.5, fract(aPhase * 13.7)) * (cyc < 0.14 ? sin(cyc / 0.14 * 3.14159) : 0.0);
+        float cyc = fract(uTime * (0.32 + aPhase * 0.25 + uHype * 0.9) + aPhase * 7.0);
+        float jp = step(0.5 - uHype * 0.46, fract(aPhase * 13.7)) * (cyc < 0.14 + uHype * 0.2 ? sin(cyc / (0.14 + uHype * 0.2) * 3.14159) : 0.0) * (1.0 + uHype * 0.9);
         transformed.y *= 1.0 + wv * ${stretch.toFixed(2)};
         transformed.y += wv * ${lift.toFixed(2)} + jp * 0.34 + sin(uTime * 2.4 + aPhase * 6.2832) * 0.022 * (0.5 + aPhase);`);
     };
@@ -179,8 +181,61 @@ async function init() {
   // ======================================================== PLAYERS
   // Movement comes from Yuka (game AI library): every player is a Yuka Vehicle with
   // arrive, pursuit and separation steering. The figures are jointed models posed from that velocity.
-  let YUKA = null;
-  if (SCENE !== 'f1') { try { YUKA = await import('https://cdn.jsdelivr.net/npm/yuka@0.7.8/build/yuka.module.js'); } catch (e) { console.warn('yuka', e); } }
+  // Characters: Kenney "Mini Characters" (CC0), loaded with three.js GLTFLoader and cloned with SkeletonUtils.
+  let YUKA = null, CHAR = null;
+  if (SCENE !== 'f1') {
+    const [y, c] = await Promise.allSettled([
+      import('https://cdn.jsdelivr.net/npm/yuka@0.7.8/build/yuka.module.js'),
+      (async () => {
+        const [{ GLTFLoader }, SU] = await Promise.all([import('three/addons/loaders/GLTFLoader.js'), import('three/addons/utils/SkeletonUtils.js')]);
+        const ld = new GLTFLoader(), names = ['a', 'b', 'd', 'e', 'f'];
+        const [an, ...ms] = await Promise.all(['anim', ...names.map((n) => 'male-' + n)].map((n) => ld.loadAsync('/static/models/' + n + '.glb')));
+        return { clips: Object.fromEntries(an.animations.map((k) => [k.name, k])), models: ms.map((g) => g.scene), clone: SU.clone };
+      })(),
+    ]);
+    if (y.status === 'fulfilled') YUKA = y.value; else console.warn('yuka', y.reason);
+    if (c.status === 'fulfilled') CHAR = c.value; else console.warn('models', c.reason);
+  }
+  // team kit on a character: clothing pixels are recoloured by height on the body (shirt / shorts / socks / boots), skin is kept
+  const kitMats = {};
+  const kitMat = (base, kit) => {
+    const key = kit.shirt + kit.shorts + kit.socks;
+    if (kitMats[key]) return kitMats[key];
+    const m = base.clone(), u = { uShirt: { value: new THREE.Color(kit.shirt) }, uShorts: { value: new THREE.Color(kit.shorts) }, uSocks: { value: new THREE.Color(kit.socks) }, uBoot: { value: new THREE.Color('#1b1f22') } };
+    m.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, u);
+      sh.vertexShader = 'varying float vKY;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vKY = position.y;');
+      sh.fragmentShader = 'varying float vKY;\nuniform vec3 uShirt, uShorts, uSocks, uBoot;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+        bool skin = vMapUv.x < 0.5 && vMapUv.y > 0.5 && vMapUv.y < 0.75;
+        if (!skin) {
+          vec3 k = vKY > 0.168 ? uShirt : (vKY > 0.105 ? uShorts : (vKY > 0.032 ? uSocks : uBoot));
+          float l = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+          diffuseColor.rgb = k * (0.86 + 0.28 * smoothstep(0.0, 0.6, l));
+        }`);
+    };
+    m.customProgramCacheKey = () => 'kit' + key;
+    return (kitMats[key] = m);
+  };
+  const CS = 2.35;
+  // live scorebug in the corner of the hero
+  const SB = { names: SCENE === 'rugby' ? ['GRN', 'NVY'] : ['GRN', 'ORA'], cols: SCENE === 'rugby' ? ['#0fa356', '#1d3557'] : ['#0fa356', '#ff5a1f'], s: [0, 0], len: SCENE === 'rugby' ? 80 : 90, min: -1, el: null };
+  if (YUKA && SCENE !== 'f1') {
+    const el = document.createElement('div'); el.className = 'scorebug'; el.setAttribute('aria-hidden', 'true');
+    el.innerHTML = `<span class="sb-live">Live sim</span><span class="sb-t"><i style="background:${SB.cols[0]}"></i>${SB.names[0]}</span><b class="sb-s">0</b><b class="sb-s">0</b><span class="sb-t">${SB.names[1]}<i style="background:${SB.cols[1]}"></i></span><span class="sb-c">0'</span>`;
+    canvas.parentElement.appendChild(el); SB.el = el;
+  }
+  const score = (team, pts) => {
+    SB.s[team] += pts; if (!SB.el) return;
+    const b = SB.el.querySelectorAll('.sb-s'); b[team].textContent = SB.s[team];
+    SB.el.classList.remove('flash'); void SB.el.offsetWidth; SB.el.classList.add('flash');
+  };
+  const matchClock = (t) => {
+    if (!SB.el) return;
+    const m = Math.floor(t / 4) % SB.len;
+    if (m === SB.min) return;
+    if (m < SB.min) { SB.s = [0, 0]; SB.el.querySelectorAll('.sb-s').forEach((b) => { b.textContent = '0'; }); }
+    SB.min = m; SB.el.querySelector('.sb-c').textContent = m + 1 + "'";
+  };
   const em = YUKA ? new YUKA.EntityManager() : null;
   const PS = .82;
   const matC = {}, mc = (c) => matC[c] || (matC[c] = new THREE.MeshStandardMaterial({ color: c, roughness: .72 }));
@@ -200,15 +255,26 @@ async function init() {
   const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
   function player(kit, x, z, team) {
     const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
+    let mixer = null, acts = null, arms = [], legs = [];
+    if (CHAR) {
+      const m = CHAR.clone(CHAR.models[(rnd() * CHAR.models.length) | 0]);
+      m.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; if (/body/.test(o.name)) o.material = kitMat(o.material, kit); } });
+      m.scale.setScalar(CS); body.add(m); scene.add(root);
+      mixer = new THREE.AnimationMixer(m); acts = {};
+      for (const [n, c] of Object.entries(CHAR.clips)) { const a = mixer.clipAction(c); if (/kick|interact|pick-up/.test(n)) { a.setLoop(THREE.LoopOnce); a.clampWhenFinished = true; } acts[n] = a; }
+      acts.idle.play(); acts.idle.time = rnd() * 2;
+    } else {
     const add = (geo, c, par, sh) => { const m = new THREE.Mesh(geo, mc(c)); m.castShadow = sh === 2 || (!!sh && !small); par.add(m); return m; };
     add(PG.torso, kit.shirt, body, 2).position.y = 1.14;
     add(PG.pelvis, kit.shorts, body).position.y = .86;
     add(PG.head, kit.skin, body, 1).position.y = 1.62;
     add(PG.hair, kit.hair, body).position.set(0, 1.635, -.012);
     const limb = (px, py) => { const g = new THREE.Group(); g.position.set(px, py, 0); body.add(g); return g; };
-    const arms = [-.32, .32].map((px) => { const g = limb(px, 1.4); add(PG.sleeve, kit.shirt, g); add(PG.fore, kit.skin, g); return g; });
-    const legs = [-.12, .12].map((px) => { const g = limb(px, .84); add(PG.thigh, kit.shorts, g, 1); add(PG.shin, kit.socks, g, 1); add(PG.boot, '#15191a', g); return g; });
+    const arms0 = [-.32, .32].map((px) => { const g = limb(px, 1.4); add(PG.sleeve, kit.shirt, g); add(PG.fore, kit.skin, g); return g; });
+    const legs0 = [-.12, .12].map((px) => { const g = limb(px, .84); add(PG.thigh, kit.shorts, g, 1); add(PG.shin, kit.socks, g, 1); add(PG.boot, '#15191a', g); return g; });
+    arms.push(...arms0); legs.push(...legs0);
     root.scale.setScalar(PS); scene.add(root);
+    }
     const v = new YUKA.Vehicle();
     v.position.set(x, 0, z); v.maxSpeed = 4.3; v.maxForce = 26; v.updateOrientation = false; v.boundingRadius = .45;
     v.updateNeighborhood = true; v.neighborhoodRadius = 1.5;
@@ -217,7 +283,7 @@ async function init() {
     const pursue = new YUKA.PursuitBehavior(null, .45); pursue.active = false;
     v.steering.add(arrive); v.steering.add(sep); v.steering.add(pursue);
     em.add(v);
-    return { root, body, arms, legs, v, arrive, pursue, sep, team, yaw: team ? -Math.PI / 2 : Math.PI / 2, ph: rnd() * 6,
+    return { root, body, arms, legs, mixer, acts, cur: 'idle', v, arrive, pursue, sep, team, yaw: team ? -Math.PI / 2 : Math.PI / 2, ph: rnd() * 6,
       down: 0, downT: 0, upAt: 0, stun: 0, kick: -9, throwT: -9, hold: 0, next: 0, dive: 0, diveS: 0, cheer: false, bind: 0,
       broke: 0, passAt: 0, spot: null, force: false, base: 4.3 };
   }
@@ -230,6 +296,7 @@ async function init() {
       let dy = want - p.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); p.yaw += dy * Math.min(1, dt * 9);
     }
     p.ph += dt * (2 + sp * 2.3);
+    if (p.mixer) { poseModel(p, dt, sp, now); return; }
     const amp = p.down > .05 ? 0 : Math.min(1, sp / 3.6) * .9, s = Math.sin(p.ph);
     p.legs[0].rotation.x = s * amp; p.legs[1].rotation.x = -s * amp;
     p.arms[0].rotation.x = -s * amp * .8; p.arms[1].rotation.x = s * amp * .8;
@@ -249,6 +316,32 @@ async function init() {
     p.body.position.y = p.down * .16;
     p.body.rotation.z += ((p.dive > now ? p.diveS : 0) - p.body.rotation.z) * Math.min(1, dt * 12);
     y += Math.abs(p.body.rotation.z) * .2;
+    p.root.position.set(P(p).x, y, P(p).z); p.root.rotation.y = p.yaw;
+  }
+
+  function play(p, n, fade = .2) {
+    if (p.cur === n) return;
+    const a = p.acts[n], b = p.acts[p.cur];
+    a.reset(); a.enabled = true; a.setEffectiveWeight(1); a.play();
+    if (b) a.crossFadeFrom(b, fade, false);
+    p.cur = n;
+  }
+  function poseModel(p, dt, sp, now) {
+    const k = now - p.kick, th = now - p.throwT;
+    let n = sp < .3 ? 'idle' : sp < 2.7 ? 'walk' : 'sprint';
+    if (p.cheer) n = p.i % 3 ? 'jump' : 'emote-yes';
+    if (p.bind > .5) n = 'crouch';
+    if (k >= 0 && k < .45) n = 'attack-kick-right';
+    else if (th >= 0 && th < .4) n = 'interact-right';
+    play(p, n, n === 'attack-kick-right' || n === 'interact-right' ? .08 : .22);
+    const a = p.acts[p.cur];
+    a.timeScale = p.cur === 'walk' ? Math.max(.6, Math.min(1.7, sp / 1.5)) : p.cur === 'sprint' ? Math.max(.85, Math.min(1.5, sp / 4.4)) : p.cur === 'attack-kick-right' ? 1.6 : 1;
+    p.mixer.update(dt);
+    p.down += (p.downT - p.down) * Math.min(1, dt * 7);
+    p.body.rotation.x = p.down * Math.PI / 2 * .96;
+    p.body.position.y = p.down * .28;
+    p.body.rotation.z += ((p.dive > now ? p.diveS : 0) - p.body.rotation.z) * Math.min(1, dt * 12);
+    const y = Math.abs(p.body.rotation.z) * .25;
     p.root.position.set(P(p).x, y, P(p).z); p.root.rotation.y = p.yaw;
   }
 
@@ -368,7 +461,7 @@ async function init() {
       recv = best; recvT = now + 2.5; return true;
     }
     function shoot(p) {
-      const miss = rnd() < .25, gz = miss ? (rnd() < .5 ? -1 : 1) * (2.2 + rnd() * 2) : (rnd() - .5) * 3.3, gy = .35 + rnd() * (miss ? 2.6 : 1.8);
+      const miss = rnd() < .2, gz = miss ? (rnd() < .5 ? -1 : 1) * (2.2 + rnd() * 2) : (rnd() - .5) * 3.3, gy = .35 + rnd() * (miss ? 2.6 : 1.8);
       const gx = p.d * (HX + .3), dx = gx - bp.x, dz = gz - bp.z, dd = Math.hypot(dx, dz), sp = 18 + rnd() * 5, T = dd / sp;
       bv.set(dx / dd * sp, (gy - bp.y + .5 * GRAV * T * T) / T, dz / dd * sp);
       owner = null; passer = p; passT = now + .3; lastTeam = p.team; p.kick = now; recv = null;
@@ -488,7 +581,7 @@ async function init() {
           const k = teams[1 - shot.team][0], kx = P(k).x;
           if ((px - kx) * (bp.x - kx) <= 0) {
             shot.done = true;
-            if (Math.abs(bp.z - P(k).z) < (k.dive > now ? 1.5 : .9) && bp.y < 2.7 && rnd() < .8) {
+            if (Math.abs(bp.z - P(k).z) < (k.dive > now ? 1.5 : .9) && bp.y < 2.7 && rnd() < .66) {
               if (rnd() < .45 && bp.y < 1.8) { give(k, 1.1); k.force = true; }
               else { bv.set(-bv.x * .3, 3.5, (rnd() - .5) * 9); lastTeam = k.team; passer = k; passT = now + .3; }
             }
@@ -496,7 +589,7 @@ async function init() {
         }
         if (state === 'play' && !owner) {
           if (Math.abs(bp.x) > HX + R && Math.abs(bp.z) < GW && bp.y < BAR) {
-            state = 'goal'; stT = now; scorers = bp.x > 0 ? 0 : 1; scorer = passer && passer.team === scorers && !passer.gk ? passer : teams[scorers][10]; shot = null;
+            state = 'goal'; stT = now; roar(5); score(bp.x > 0 ? 0 : 1, 1); scorers = bp.x > 0 ? 0 : 1; scorer = passer && passer.team === scorers && !passer.gk ? passer : teams[scorers][10]; shot = null;
           } else if (Math.abs(bp.x) > HX + R || Math.abs(bp.z) > HZ + R) dead();
           else {
             for (const p of all) {
@@ -575,7 +668,7 @@ async function init() {
     }));
     const all = teams.flat(), busy = new Set();
     let now = 0, last = 0, atk = 0, car = teams[0][9], st = 'run', stT = 0, side = 1, tackler = null, tacklerT = 0, ruckers = [];
-    let pTo = null, pDur = .4, tryZ = 0, kicker = null, kicked = false, kickT = 0, good = true, sPost = .6, aimZ = 0;
+    let scored2 = false, pTo = null, pDur = .4, tryZ = 0, kicker = null, kicked = false, kickT = 0, good = true, sPost = .6, aimZ = 0;
     car.v.position.set(2, 0, 2); car.passAt = 1.2;
     const ruck = new THREE.Vector3(), pf = new THREE.Vector3(), tryBall = new THREE.Vector3(), teeP = new THREE.Vector3(), kTo = new THREE.Vector3(), hv = new THREE.Vector3();
     const hands = (p) => hv.set(P(p).x + Math.sin(p.yaw) * .28, .78, P(p).z + Math.cos(p.yaw) * .28);
@@ -616,7 +709,7 @@ async function init() {
         car.v.maxSpeed = car.broke > now ? 5.5 : car.base + .2;
         if (tackler) { busy.add(tackler); chase(tackler, car); tackler.v.maxSpeed = 5; }
         attack(cp.x, cp.z); defend(cp.x, cp.z, 3.2);
-        if (d * cp.x > HX + .9) { st = 'try'; stT = now; car.downT = 1; car.upAt = now + 1.8; tryZ = cp.z; tryBall.set(cp.x + d * .9, BR, cp.z); }
+        if (d * cp.x > HX + .9) { st = 'try'; stT = now; roar(4.5); score(atk, 5); car.downT = 1; car.upAt = now + 1.8; tryZ = cp.z; tryBall.set(cp.x + d * .9, BR, cp.z); }
         else if (tackler && car.broke < now && flat(P(tackler), cp) < 1) {
           if (rnd() < .58) { st = 'tackle'; stT = now; car.downT = 1; tackler.downT = 1; ruck.set(cp.x, 0, cp.z); }
           else { car.broke = now + 1.3; tackler.downT = 1; tackler.upAt = now + 1; tackler.stun = now + 1.4; tackler = null; }
@@ -672,13 +765,13 @@ async function init() {
           if (k < 3.2) setT(kicker, teeP.x - d * 2.6, teeP.z + .8);
           else { setT(kicker, teeP.x - d * .3, teeP.z + .1); kicker.v.maxSpeed = 3; }
           if ((k > 3.2 && flat(P(kicker), teeP) < .6) || k > 9) {
-            kicked = true; kickT = now; kicker.kick = now; good = rnd() < .78;
+            kicked = true; kickT = now; kicker.kick = now; good = rnd() < .78; scored2 = false;
             const zPost = good ? (rnd() - .5) * 3.4 : (rnd() < .5 ? -1 : 1) * (3.3 + rnd() * 1.8);
             sPost = (HX - teeP.x * d) / (HX + 6 - teeP.x * d); aimZ = teeP.z + (zPost - teeP.z) / sPost;
           }
         } else {
           setT(kicker, P(kicker).x, P(kicker).z);
-          if (good && (now - kickT) / 2.4 > sPost) A.forEach((p) => { p.cheer = true; });
+          if (good && (now - kickT) / 2.4 > sPost) { A.forEach((p) => { p.cheer = true; }); if (!scored2) { scored2 = true; roar(3); score(atk, 2); } }
           if (now - kickT > 4.4) { st = 'reset'; stT = now; tee.visible = false; }
         }
       } else if (st === 'reset' || st === 'kick') {
@@ -921,6 +1014,8 @@ async function init() {
   function frame() {
     const t = clock.getElapsedTime();
     uTime.value = t;
+    uHype.value += ((t < hypeUntil ? 1 : 0) - uHype.value) * Math.min(1, (t - lastF) * 2.5);
+    matchClock(t);
     const fdt = Math.min(.1, t - lastF); lastF = t;
     if (cfg.follow && wideNow) { const f = cfg.follow, want = Math.max(f.min, Math.min(f.max, (cfg.ballX() - f.at) * f.k)); pan += (want - pan) * Math.min(1, fdt * .9); }
     camera.position.set(base.x + pan + Math.sin(t * .12) * 2 + mx * 5, base.y + my * -2.5, base.z + Math.cos(t * .12) * 1.5);
