@@ -30,7 +30,7 @@ async function init() {
   const updaters = [], sims = [];
   const uTime = { value: 0 }, uHype = { value: 0 }, uSide = { value: .5 }, uNight = { value: 0 };
   let hypeUntil = -9;
-  const sfx = { roar() {}, whistle() {}, kick() {}, tick() {}, sigh() {} };
+  const sfx = { roar() {}, whistle() {}, kick() {}, tick() {}, sigh() {}, f1start() {}, engines() {} };
   const standGroups = [];
   const roar = (s = 4, side = .5) => { hypeUntil = uTime.value + s; uSide.value = side; sfx.roar(s, side); };
 
@@ -1220,9 +1220,10 @@ async function init() {
       const u = i / N, p = curve.getPointAt(u % 1), t = curve.getTangentAt(u % 1);
       P.push(p); T.push(t); NRM.push(new THREE.Vector3(-t.z, 0, t.x));
     }
-    const ribbon = (a, b, y, mat, colorFn) => {
+    const ribbon = (a, b, y, mat, colorFn, i0 = 0, i1 = N) => {
       const pos = [], uv = [], col = [];
-      for (let i = 0; i < N; i++) {
+      for (let ii = i0; ii < i1; ii++) {
+        const i = ((ii % N) + N) % N;
         const q = [[i, a], [i, b], [i + 1, a], [i + 1, b]].map(([j, o]) => P[j].clone().addScaledVector(NRM[j], o).setY(y));
         const u0 = i / N * LEN, u1 = (i + 1) / N * LEN;
         pos.push(...q[0].toArray(), ...q[2].toArray(), ...q[1].toArray(), ...q[1].toArray(), ...q[2].toArray(), ...q[3].toArray());
@@ -1254,15 +1255,14 @@ async function init() {
     let su = 0, best = 1e9; for (let i = 0; i < N; i++) { const d = P[i].distanceTo(new THREE.Vector3(-20, 0, -15.3)); if (d < best) { best = d; su = i; } }
     const chk = tex(256, 64, (g, w, h) => { for (let x = 0; x < 16; x++) for (let y = 0; y < 4; y++) { g.fillStyle = (x + y) % 2 ? '#111' : '#fff'; g.fillRect(x * 16, y * 16, 16, 16); } });
     const startLine = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 2, 1), new THREE.MeshStandardMaterial({ map: chk, roughness: .8 }));
-    startLine.rotation.x = -Math.PI / 2; startLine.rotation.z = Math.atan2(T[su].x, T[su].z) + Math.PI / 2; startLine.position.copy(P[su]).setY(.035); scene.add(startLine);
+    startLine.rotation.x = -Math.PI / 2; startLine.rotation.z = Math.atan2(-T[su].x, -T[su].z); startLine.position.copy(P[su]).setY(.035); scene.add(startLine);
     // start gantry with five lights
     const gan = new THREE.Group(), dark = new THREE.MeshStandardMaterial({ color: 0x1b2420, roughness: .5 });
     [-HALF - 1.5, HALF + 1.5].forEach((o) => { const p = new THREE.Mesh(new THREE.BoxGeometry(.35, 6, .35), dark); p.position.set(0, 3, o); p.castShadow = true; gan.add(p); });
     const beam = new THREE.Mesh(new THREE.BoxGeometry(.7, .9, HALF * 2 + 3.4), dark); beam.position.y = 6; beam.castShadow = true; gan.add(beam);
     const lights = [];
-    for (let k = 0; k < 5; k++) { const lm = new THREE.MeshStandardMaterial({ color: 0x330a0a, emissive: 0xff1a1a, emissiveIntensity: 0 }); const l = new THREE.Mesh(new THREE.CylinderGeometry(.26, .26, .1, 16), lm); l.rotation.z = Math.PI / 2; l.position.set(.4, 6, -2.2 + k * 1.1); gan.add(l); lights.push(lm); }
+    for (let k = 0; k < 5; k++) { const lm = new THREE.MeshStandardMaterial({ color: 0x330a0a, emissive: 0xff1a1a, emissiveIntensity: 0 }); const l = new THREE.Mesh(new THREE.CylinderGeometry(.3, .3, .1, 16), lm); l.rotation.z = Math.PI / 2; l.position.set(.4, 6, -2.2 + k * 1.1); gan.add(l); const l2 = l.clone(); l2.position.x = -.4; gan.add(l2); lights.push(lm); }
     gan.position.copy(P[su]); gan.rotation.y = Math.atan2(T[su].x, T[su].z) + Math.PI / 2; scene.add(gan);
-    updaters.push((t) => { const k = t % 6, on = k < 3.2 ? Math.min(5, Math.floor(k / .6) + 1) : 0; lights.forEach((m, i) => { m.emissiveIntensity = i < on ? 2.4 : 0; }); });
     // grandstand behind the main straight, with a barrier of LED boards
     fanKits = [['#ff5a1f', '#0fa356', '#2f8fe0'], ['#15201a', '#c8f53c', '#ffffff']];
     stand(62, (g) => { g.position.set(-8, 0, -24.5); g.rotation.y = Math.PI; }, .5);
@@ -1333,17 +1333,43 @@ async function init() {
       o.position.set(x, (1.4 + 1.8) * s, z); o.updateMatrix(); leaves.setMatrixAt(i, o.matrix); leaves.setColorAt(i, lc.set(['#2f7d3a', '#3a8f45', '#276b31', '#4a9c4f'][i % 4]));
     });
     trunks.castShadow = leaves.castShadow = true; scene.add(trunks, leaves);
-    // low-poly race cars in the site's colours (not any real team)
-    const liveries = [[0xff5a1f, 0x0b1a12], [0x0fa356, 0xc8f53c], [0x2f8fe0, 0xffffff], [0x15201a, 0xff5a1f]];
+    // pit lane: a strip of asphalt inside the main straight, in front of the garages
+    const inSign = (() => { const toC = new THREE.Vector3().sub(P[su]); return NRM[su].dot(toC) > 0 ? 1 : -1; })();
+    const PIT0 = su - 54, PIT1 = su + 50, PITO = inSign * (HALF + 2.75);
+    {
+      const a = inSign > 0 ? HALF + 1.2 : -HALF - 4.3, b = inSign > 0 ? HALF + 4.3 : -HALF - 1.2;
+      ribbon(a, b, .022, new THREE.MeshStandardMaterial({ map: asphalt, roughness: .9, color: 0xd8dcdc }), null, PIT0 + 8, PIT1 - 8);
+      const wl = inSign > 0 ? HALF + 1.2 : -HALF - 1.38;
+      ribbon(wl, wl + .18, .032, lineMat, null, PIT0 + 8, PIT1 - 8);
+      const box = tex(64, 64, (g, w, h) => { g.strokeStyle = '#ffd23f'; g.lineWidth = 5; g.strokeRect(4, 4, w - 8, h - 8); });
+      for (let k = 0; k < 10; k++) {
+        const i = su - 20 + k * 5, m = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 3.6), new THREE.MeshBasicMaterial({ map: box, transparent: true, depthWrite: false }));
+        m.rotation.x = -Math.PI / 2; m.rotation.z = Math.atan2(-T[i].x, -T[i].z); m.position.copy(P[i]).addScaledVector(NRM[i], PITO).setY(.04); scene.add(m);
+      }
+    }
+    // the racing line: pull to the inside of each corner, wide on the way in and out
+    const K = new Float32Array(N), RL = new Float32Array(N), VA = new Float32Array(N), STR = new Uint8Array(N);
+    {
+      const raw = new Float32Array(N), dT = new THREE.Vector3();
+      for (let i = 0; i < N; i++) { K[i] = T[i].angleTo(T[(i + 6) % N]); dT.copy(T[(i + 6) % N]).sub(T[i]); raw[i] = THREE.MathUtils.clamp(dT.dot(NRM[i]) * 16, -2.2, 2.2); }
+      for (let i = 0; i < N; i++) { let a = 0; for (let j = -14; j <= 14; j++) a += raw[(i + j + 8 + N) % N]; RL[i] = a / 29; }
+      for (let i = 0; i < N; i++) { let st = 1; for (let j = 0; j < 30; j++) if (K[(i + j) % N] > .05) { st = 0; break; } STR[i] = st; }
+    }
+    const VMAX = 45, VMIN = 21, ACC = 21, BRK = 58, ds = LEN / N;
+    for (let i = 0; i < N; i++) VA[i] = VMAX - (VMAX - VMIN) * THREE.MathUtils.smoothstep(K[i], .02, .11);
+    for (let pass = 0; pass < 2; pass++) for (let i = N - 1; i >= 0; i--) VA[i] = Math.min(VA[i], Math.sqrt(VA[(i + 1) % N] ** 2 + 2 * BRK * ds));
+    // ten low-poly race cars in the site's colours (not any real team)
+    const liveries = [[0xff5a1f, 0x0b1a12], [0x0fa356, 0xc8f53c], [0x2f8fe0, 0xffffff], [0x15201a, 0xff5a1f], [0xc8f53c, 0x15201a], [0xffffff, 0x0fa356], [0x7b3fe4, 0xc8f53c], [0xffc21a, 0x15201a], [0xe3242b, 0xffffff], [0x00a6a6, 0xff5a1f]];
+    const NUMS = [4, 16, 44, 81, 1, 63, 12, 23, 10, 31];
     const tyre = new THREE.MeshStandardMaterial({ color: 0x151515, roughness: .8 });
     const cars = liveries.map(([body, accent], k) => {
       const g = new THREE.Group(), bm = new THREE.MeshStandardMaterial({ color: body, roughness: .35, metalness: .2, emissive: lightsOn ? body : 0, emissiveIntensity: lightsOn ? .22 : 0 }), am = new THREE.MeshStandardMaterial({ color: accent, roughness: .4 });
-      const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
+      const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = k < 6 || !small; g.add(m); return m; };
       add(new THREE.BoxGeometry(1.5, .08, 4.6), dark, 0, .12, 0);
       add(new THREE.BoxGeometry(.62, .42, 2.1), bm, 0, .38, .2);
       add(new THREE.BoxGeometry(.32, .22, 1.5), bm, 0, .3, 1.9);
       add(new THREE.BoxGeometry(1.3, .36, 1.4), bm, 0, .32, -.25);
-      add(new THREE.BoxGeometry(.5, .5, 1.4), bm, 0, .55, -1.1);
+      const eng = add(new THREE.BoxGeometry(.5, .5, 1.4), bm, 0, .55, -1.1);
       add(new THREE.BoxGeometry(.05, .3, 1), am, 0, .9, -1.3);
       add(new THREE.BoxGeometry(.4, .06, .7), dark, 0, .6, .35);
       add(new THREE.SphereGeometry(.15, 12, 10), am, 0, .72, .25);
@@ -1352,41 +1378,144 @@ async function init() {
       add(new THREE.BoxGeometry(1.2, .32, .3), am, 0, .92, -2.1);
       [-.6, .6].forEach((x) => add(new THREE.BoxGeometry(.05, .6, .5), bm, x, .72, -2.1));
       add(new THREE.BoxGeometry(.3, .1, .05), new THREE.MeshStandardMaterial({ color: 0x400000, emissive: 0xff1a1a, emissiveIntensity: lightsOn || rain ? 7 : 2 }), 0, .55, -2.32);
+      // race number on both sides of the engine cover
+      const nt = tex(128, 96, (c, w, h) => { c.fillStyle = '#ffffff'; c.beginPath(); c.roundRect(8, 8, w - 16, h - 16, 14); c.fill(); c.fillStyle = '#0b1a12'; c.font = 'italic 900 64px "Archivo", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(NUMS[k]), w / 2, h / 2 + 3); });
+      [-1, 1].forEach((sd) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(.62, .46), new THREE.MeshStandardMaterial({ map: nt, roughness: .5 })); m.position.set(sd * .256, 0, .05); m.rotation.y = sd * Math.PI / 2; eng.add(m); });
       const wheels = [];
       [[.8, .36, 1.45, .36, .36], [-.8, .36, 1.45, .36, .36], [.82, .38, -1.45, .39, .46], [-.82, .38, -1.45, .39, .46]].forEach(([x, y, z, r, wd]) => {
         const geo = new THREE.CylinderGeometry(r, r, wd, 20); geo.rotateZ(Math.PI / 2);
         wheels.push(add(geo, tyre, x, y, z));
       });
       g.scale.setScalar(.78); scene.add(g);
-      return { g, wheels, u0: k * .07, speed: .13 - k * .0035, lane: [-1.5, .9, -.4, 1.7][k], spark: 1 + rnd() * 3, num: [4, 16, 44, 81][k] };
+      return { g, wheels, k, num: NUMS[k], pace: 1, s: 0, v: 0, lane: 0, laneT: null, lap: 0, spark: 1 + rnd() * 3, lock: 0, braking: false, pit: null, pitted: false, react: 0, rot: 0 };
     });
-    const pos = new THREE.Vector3(), ahead = new THREE.Vector3(), nrm = new THREE.Vector3(), w0 = new THREE.Vector3(), back = new THREE.Vector3();
-    let lastT = 0, onboard = null, nextOnboard = 9;
+    // pit crew: five people who run out to whichever car stops
+    const crew = [];
+    {
+      const suit = new THREE.MeshStandardMaterial({ color: 0x15201a, roughness: .7 }), helm = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .4 });
+      for (let k = 0; k < 5; k++) {
+        const g = new THREE.Group();
+        const b = new THREE.Mesh(new THREE.BoxGeometry(.38, .62, .26), suit); b.position.y = .62; b.castShadow = true; g.add(b);
+        [-.1, .1].forEach((x) => { const l = new THREE.Mesh(new THREE.BoxGeometry(.13, .34, .14), suit); l.position.set(x, .17, 0); g.add(l); });
+        const h = new THREE.Mesh(new THREE.SphereGeometry(.15, 10, 8), helm); h.position.y = 1.05; g.add(h);
+        if (k === 4) { const st = new THREE.Mesh(new THREE.CylinderGeometry(.02, .02, 1.2, 6), steel); st.position.set(.22, .9, 0); g.add(st); const disc = new THREE.Mesh(new THREE.CylinderGeometry(.2, .2, .03, 16), new THREE.MeshStandardMaterial({ color: 0xff1a1a })); disc.rotation.x = Math.PI / 2; disc.position.set(.22, 1.5, 0); g.add(disc); g.userData.disc = disc.material; }
+        g.visible = false; scene.add(g); crew.push(g);
+      }
+    }
+    const wpos = (sAbs, lane, out) => { const u = (((su / N) * LEN + sAbs) % LEN + LEN) % LEN / LEN; curve.getPointAt(u, out); const i = Math.floor(u * N) % N; return out.addScaledVector(NRM[i], lane); };
+    const idxOf = (sAbs) => Math.floor(((((su / N) * LEN + sAbs) % LEN + LEN) % LEN) / LEN * N) % N;
+    const pos = new THREE.Vector3(), ahead = new THREE.Vector3(), w0 = new THREE.Vector3(), back = new THREE.Vector3(), cv = new THREE.Vector3();
+    let lastT = 0, onboard = null, nextOnboard = 1e9, nextPit = 0, pitCam = null;
+    const LAPS = 6;
+    const race = { st: 'grid', t0: 0, lt: 0, out: 0, order: cars.slice(), winner: null, endT: 0, played: false };
+    const grid = (t) => {
+      race.st = 'grid'; race.t0 = t; race.lt = t + 1.4; race.out = race.lt + 4.5 + .4 + rnd() * 1.5; race.played = false; race.winner = null;
+      race.order.forEach((c, n) => { c.s = -(3.2 + n * 3.4); c.lane = n % 2 ? -1.25 : 1.25; c.laneT = null; c.v = 0; c.lap = 0; c.pit = null; c.pitted = false; c.lock = 0; c.pace = .93 + rnd() * .1; c.deg = (rnd() - .3) * .012; c.react = .05 + rnd() * .3; c.g.visible = true; });
+      crew.forEach((m) => { m.visible = false; });
+      nextPit = 1e9; onboard = null; nextOnboard = 1e9; pitCam = null;
+      sfx.engines(.18);
+    };
+    grid(0);
+    if (DBG) window.__f1 = { su, P, T, NRM, gan, LEN, inSign, startLine, cars, race };
+    const startCam = () => {
+      const a = P[(su + 46) % N].clone().addScaledVector(NRM[(su + 46) % N], -inSign * (HALF + .4)).setY(2.1);
+      camOv.on = true; camOv.cut = true; camOv.fov = wideNow ? 36 : 52; camOv.pos.copy(a);
+      camOv.look.copy(P[(su + N - 8) % N]).addScaledVector(NRM[su], inSign * .8).setY(3.3);
+    };
     updaters.push((t) => {
       const dt = Math.min(.05, t - lastT); lastT = t;
-      cars.forEach((c) => {
-        const boosting = (c.boost || 0) > t; c.prog = (c.prog || 0) + dt * c.speed * (boosting ? 1.75 : 1);
-        const u = (c.u0 + c.prog + 10) % 1, u2 = (u + .003) % 1;
-        curve.getPointAt(u, pos); curve.getPointAt(u2, ahead);
-        nrm.set(-(ahead.z - pos.z), 0, ahead.x - pos.x).normalize();
-        const lane = c.lane + Math.sin(t * .7 + c.u0 * 20) * .5;
-        pos.addScaledVector(nrm, lane); ahead.addScaledVector(nrm, lane);
-        c.g.position.copy(pos); c.g.lookAt(ahead);
-        c.wheels.forEach((w) => { w.rotation.x = t * 75; });
-        back.set(0, 0, -1).applyQuaternion(c.g.quaternion);
-        // sparks when the floor scrapes on the straights
-        const i = Math.floor(u * N), straight = T[i].angleTo(T[(i + 6) % N]) < .04;
-        if (straight && t > c.spark) {
-          if (t < c.spark + .35) { for (let k = 0; k < 3; k++) { w0.set((rnd() - .5) * .8, .05, -2.1); c.g.localToWorld(w0); glow.spawn({ x: w0.x, y: w0.y, z: w0.z, vx: back.x * (6 + rnd() * 6) + (rnd() - .5) * 3, vy: .5 + rnd() * 2, vz: back.z * (6 + rnd() * 6) + (rnd() - .5) * 3, g: 9, life: .25 + rnd() * .2, s0: .32, s1: .1, c: rnd() < .5 ? '#ffd27a' : '#ff9a3c' }); } }
-          else c.spark = t + 2 + rnd() * 4;
+      // lights: one red light a second, a pause, then all out
+      const lit = race.st === 'grid' ? (t < race.lt ? 0 : t < race.out ? Math.min(5, Math.floor((t - race.lt) / .9) + 1) : 0) : 0;
+      lights.forEach((m, i) => { m.emissiveIntensity = i < lit ? (night ? 2.2 : 1.5) : 0; });
+      if (race.st === 'grid') {
+        if (!reduce) { startCam(); showBug(lit ? 'LIGHTS · ' + '●'.repeat(lit) : 'FORMATION · GRID'); }
+        if (!race.played && t > race.out - 2.05) { race.played = true; sfx.f1start(); }
+        if (t >= race.out) { race.st = 'race'; race.goT = t; sfx.engines(.55); showBug("IT'S LIGHTS OUT"); nextPit = t + 9 + rnd() * 5; }
+      } else if (race.st === 'race' && camOv.on && !onboard && !pitCam && t > race.goT + 2.4) {
+        camOv.on = false; showBug(''); nextOnboard = t + 6 + rnd() * 4;
+      }
+      // order by distance covered
+      const run = cars.slice().sort((a, b) => b.s - a.s);
+      for (const c of cars) {
+        const i = idxOf(c.s);
+        let target = VA[i] * c.pace;
+        if (race.st === 'grid' || (race.st === 'race' && t < race.goT + c.react)) target = 0;
+        if (race.st === 'done') target = Math.min(target, 16);
+        // the car in front: follow, or pull out and pass on a straight
+        let ah = null, gap = 1e9;
+        for (const o of cars) { if (o === c || o.pit) continue; const d = o.s - c.s; if (d > 0 && d < gap && Math.abs(o.lane - c.lane) < 1.6) { gap = d; ah = o; } }
+        if (!c.pit && ah && gap < 7.5 && race.st === 'race') {
+          const quicker = c.pace > ah.pace + .004 || c.v > ah.v + 1.5;
+          if (quicker && (STR[i] || VA[i] > 34) && c.laneT === null && !ah.passing) { c.laneT = THREE.MathUtils.clamp(ah.lane >= 0 ? ah.lane - 2.1 : ah.lane + 2.1, -2.6, 2.6); c.passing = ah; c.passT = t; }
+          if (c.laneT === null || Math.abs(c.lane - c.laneT) > 1) target = Math.min(target, ah.v + (gap - 3.4) * 1.6);
         }
-        if (boosting) for (let k = 0; k < 3; k++) { w0.set((rnd() - .5) * .5, .45, -2.5); c.g.localToWorld(w0); glow.spawn({ x: w0.x, y: w0.y, z: w0.z, vx: back.x * 4 + (rnd() - .5), vy: .3, vz: back.z * 4 + (rnd() - .5), life: .4, s0: .9, s1: .1, c: rnd() < .5 ? '#c8f53c' : '#ff9a3c', a: .9 }); }
-        if (rain && rnd() < .7) { w0.set((rnd() - .5) * 1.2, .3, -2.4); c.g.localToWorld(w0); smoke.spawn({ x: w0.x, y: w0.y, z: w0.z, vx: back.x * 2, vy: .6, vz: back.z * 2, drag: 1.2, life: .9, s0: .9, s1: 3.2, c: '#dde3e6', a: .2 }); }
-      });
-      // onboard camera every so often
-      if (!onboard && t > nextOnboard && !reduce) { const c = cars[(rnd() * 3) | 0]; doWipe(() => { onboard = { c, until: t + 3.6 }; showBug('ONBOARD · CAR ' + c.num); }); nextOnboard = t + 99; }
+        if (c.passing && (c.s > c.passing.s + 4.2 || t > c.passT + 4 || c.passing.pit)) { if (c.s > c.passing.s + 4.2 && rnd() < .3 && race.st === 'race' && !onboard && !pitCam) showBug('OVERTAKE · CAR ' + c.num + ' P' + (cars.slice().sort((a, b) => b.s - a.s).indexOf(c) + 1)), setTimeout(() => { if (!onboard && !pitCam && camOv.on === false) showBug(''); }, 1800); c.passing = null; c.laneT = null; }
+        if (c.passing) target *= 1.13;
+        if (cars.some((o) => o.passing === c)) target *= .97;
+        if ((c.boost || 0) > t) target *= 1.12;
+        // brakes: a late lunge now and then locks a front wheel
+        const wasBraking = c.braking; c.braking = target < c.v - 2;
+        if (c.braking && !wasBraking && c.v - target > 6 && rnd() < .3 && race.st === 'race') c.lock = t + .55 + rnd() * .3;
+        c.v = c.v < target ? Math.min(target, c.v + ACC * dt * (c.v < 8 ? 1.4 : 1)) : Math.max(target, c.v - BRK * dt);
+        // pit stop
+        if (c.pit) {
+          const P_ = c.pit;
+          if (P_.ph === 'in') { c.v = Math.min(c.v, Math.min(c.s > P_.s0 - 6 ? 17 : 99, Math.max(2.5, Math.sqrt(2 * 24 * Math.max(0, P_.box - c.s))))); if (c.s >= P_.box - .2) { c.s = P_.box; c.v = 0; P_.ph = 'stop'; P_.t = t; P_.dur = 2.1 + rnd() * .9; } }
+          else if (P_.ph === 'stop') { c.v = 0; if (t > P_.t + P_.dur) { P_.ph = 'out'; P_.done = t; if (pitCam && pitCam.c === c) showBug('PIT STOP · CAR ' + c.num + ' · ' + P_.dur.toFixed(1) + 'S'); } }
+          else if (P_.ph === 'out') { c.v = Math.min(c.v, 12 + Math.max(0, c.s - P_.box) * 1.2); if (c.s > P_.s1) { c.pit = null; c.laneT = null; } }
+        } else if (race.st === 'race' && t > nextPit && !c.pitted && c.lap >= 1 && c.lap < LAPS - 1) {
+          const into = ((idxOf(c.s) - PIT0) % N + N) % N;
+          if (into > N - 40 && into < N - 6) {
+            const sNow = c.s, toEntry = (N - into) * ds;
+            const boxIdx = su - 20 + c.k * 5, toBox = ((boxIdx - idxOf(sNow)) % N + N) % N * ds;
+            c.pit = { ph: 'in', s0: sNow + toEntry, box: sNow + toBox, s1: sNow + ((PIT1 - idxOf(sNow)) % N + N) % N * ds };
+            c.pitted = true; c.pace += .02; nextPit = t + 13 + rnd() * 8;
+          }
+        }
+        c.s += c.v * dt;
+        const lapNow = Math.floor(c.s / LEN); if (lapNow > c.lap) { c.lap = lapNow; c.pace -= c.deg || 0; if (race.st === 'race' && c.lap >= LAPS && !race.winner) { race.winner = c; race.st = 'done'; race.endT = t; showBug('CHEQUERED FLAG · CAR ' + c.num + ' WINS'); camOv.on = false; onboard = null; pitCam = null; } }
+        // lane: racing line, overtaking line, or the pit lane
+        let want = c.laneT !== null ? c.laneT : RL[i] * .8 + (c.k % 3 - 1) * .25;
+        if (c.pit) { const inLane = c.s > c.pit.s0 - 8; want = inLane ? PITO : RL[i]; if (c.pit.ph === 'out' && c.s > c.pit.s1 - 6) want = RL[i]; }
+        if (race.st === 'grid') want = c.lane;
+        if (c.lock > t) want += Math.sign(-RL[i] || 1) * .9;
+        c.lane += (want - c.lane) * Math.min(1, dt * (c.pit ? 3.6 : 2.4));
+        if (!c.pit) c.lane = THREE.MathUtils.clamp(c.lane, -HALF + .9, HALF - .9);
+        wpos(c.s, c.lane, pos); wpos(c.s + 1.2, c.lane + (want - c.lane) * .08, ahead);
+        c.g.position.copy(pos); c.g.lookAt(ahead);
+        const lockF = c.lock > t;
+        c.rot += c.v * dt * 3.2;
+        c.wheels.forEach((w, n) => { w.rotation.x = lockF && n === (RL[i] > 0 ? 0 : 1) ? w.rotation.x : c.rot; });
+        back.set(0, 0, -1).applyQuaternion(c.g.quaternion);
+        if (lockF) for (let k = 0; k < 2; k++) { w0.set(RL[i] > 0 ? .8 : -.8, .15, 1.45); c.g.localToWorld(w0); smoke.spawn({ x: w0.x, y: w0.y, z: w0.z, vx: back.x * 3 + (rnd() - .5), vy: .5 + rnd() * .5, vz: back.z * 3 + (rnd() - .5), drag: 1.4, life: 1.1 + rnd() * .6, s0: .5, s1: 2.6 + rnd(), c: '#e8ecef', a: .5 }); }
+        // wheelspin smoke off the line
+        if (race.st === 'race' && t < race.goT + c.react + .9 && t > race.goT + c.react) for (let k = 0; k < 2; k++) { w0.set((k ? 1 : -1) * .82, .2, -1.45); c.g.localToWorld(w0); smoke.spawn({ x: w0.x, y: w0.y, z: w0.z, vx: back.x * 2 + (rnd() - .5), vy: .4, vz: back.z * 2 + (rnd() - .5), drag: 1.6, life: .9, s0: .4, s1: 2, c: '#dfe4e6', a: .35 }); }
+        // sparks when the floor scrapes on the straights
+        if (STR[i] && c.v > 30 && t > c.spark) {
+          if (t < c.spark + .35) { for (let k = 0; k < 3; k++) { w0.set((rnd() - .5) * .8, .05, -2.1); c.g.localToWorld(w0); glow.spawn({ x: w0.x, y: w0.y, z: w0.z, vx: back.x * (6 + rnd() * 6) + (rnd() - .5) * 3, vy: .5 + rnd() * 2, vz: back.z * (6 + rnd() * 6) + (rnd() - .5) * 3, g: 9, life: .25 + rnd() * .2, s0: .32, s1: .1, c: rnd() < .5 ? '#ffd27a' : '#ff9a3c' }); } }
+          else c.spark = t + 2 + rnd() * 5;
+        }
+        if ((c.boost || 0) > t || c.passing) for (let k = 0; k < 2; k++) { w0.set((rnd() - .5) * .5, .45, -2.5); c.g.localToWorld(w0); glow.spawn({ x: w0.x, y: w0.y, z: w0.z, vx: back.x * 4 + (rnd() - .5), vy: .3, vz: back.z * 4 + (rnd() - .5), life: .35, s0: .8, s1: .1, c: rnd() < .5 ? '#c8f53c' : '#ff9a3c', a: .85 }); }
+        if (rain && c.v > 8 && rnd() < .7) { w0.set((rnd() - .5) * 1.2, .3, -2.4); c.g.localToWorld(w0); smoke.spawn({ x: w0.x, y: w0.y, z: w0.z, vx: back.x * 2, vy: .6, vz: back.z * 2, drag: 1.2, life: .9, s0: .9, s1: 3.2, c: '#dde3e6', a: .2 }); }
+      }
+      // pit crew around the stopped car, and a pit-wall camera
+      const stopped = cars.find((c) => c.pit && c.pit.ph === 'stop');
+      if (stopped) {
+        const g = stopped.g, spots = [[1.35, 1.45], [-1.35, 1.45], [1.35, -1.45], [-1.35, -1.45], [0, 3.4]];
+        crew.forEach((m, k) => { m.visible = true; w0.set(spots[k][0], 0, spots[k][1]); g.localToWorld(w0); m.position.set(w0.x, 0, w0.z); m.lookAt(g.position.x, 0, g.position.z); if (k < 4) m.position.y = Math.abs(Math.sin(t * 18 + k)) * .04; if (m.userData.disc) m.userData.disc.color.set(t > stopped.pit.t + stopped.pit.dur - .5 ? 0x18c964 : 0xff1a1a); });
+        if (!pitCam && !onboard && !reduce && race.st === 'race') { pitCam = { c: stopped }; doWipe(() => { showBug('PIT STOP · CAR ' + stopped.num); }); }
+      } else crew.forEach((m) => { m.visible = false; });
+      if (pitCam) {
+        const c = pitCam.c;
+        if (!c.pit || (c.pit.ph === 'out' && t > c.pit.done + 1.2)) { pitCam = null; doWipe(() => { camOv.on = false; showBug(''); }); }
+        else { camOv.on = true; camOv.cut = true; camOv.fov = wideNow ? 32 : 48; camOv.pos.copy(c.g.position).addScaledVector(NRM[idxOf(c.s)], -inSign * 7.5).add(cv.set(0, 3.4, 0)).addScaledVector(T[idxOf(c.s)], 7.5); camOv.look.copy(c.g.position).setY(.6); }
+      }
+      // race over: a slow lap, then back to the grid in finishing order
+      if (race.st === 'done' && t > race.endT + 7) { race.order = run; doWipe(() => grid(lastT)); race.st = 'reset'; }
+      // onboard camera every so often during the race
+      if (race.st === 'race' && !onboard && !pitCam && t > nextOnboard && !reduce) { const c = run[(rnd() * 4) | 0]; doWipe(() => { onboard = { c, until: lastT + 3.8 }; showBug('ONBOARD · CAR ' + c.num + ' · P' + (run.indexOf(c) + 1)); }); nextOnboard = t + 99; }
       if (onboard) {
-        if (t > onboard.until) { doWipe(() => { onboard = null; camOv.on = false; showBug(''); nextOnboard = t + 14 + rnd() * 8; }); onboard.until = 1e9; }
+        if (t > onboard.until) { doWipe(() => { onboard = null; camOv.on = false; showBug(''); nextOnboard = lastT + 12 + rnd() * 8; }); onboard.until = 1e9; }
         camOv.on = true; camOv.cut = true; camOv.fov = wideNow ? 52 : 64;
         camOv.pos.set(0, 1.45, -.9); onboard.c.g.localToWorld(camOv.pos);
         camOv.look.set(0, .9, 9); onboard.c.g.localToWorld(camOv.look);
@@ -1394,7 +1523,7 @@ async function init() {
     });
     return {
       pokeables: () => cars.map((c) => c.g),
-      poke: (obj) => { const c = cars.find((q) => q.g === obj); if (!c) return null; c.boost = lastT + 2.6; return 'DRS! Car ' + c.num; },
+      poke: (obj) => { const c = cars.find((q) => q.g === obj); if (!c) return null; if (race.st === 'grid') return 'Wait for the lights!'; c.boost = lastT + 2.6; return 'DRS! Car ' + c.num; },
       cars: cars.map((c) => c.g), cardScale: .72, anchorRate: 16,
       anchor: (ci, v) => v.copy(cars[ci % cars.length].g.position).setY(.7),
       cards: { wide: [[20, 1]], narrow: [[1, 15]] },
@@ -1656,10 +1785,12 @@ async function init() {
         });
       } else {
         // every car carries its own engine; the start-line straight gets an occasional full-field pass
+        const eng = [];
         (cfg.cars || []).forEach((g, k) => {
           const a = new THREE.PositionalAudio(listener); a.setRefDistance(5); a.setRolloffFactor(1.3); a.setDistanceModel('inverse');
-          g.add(a); loopIt(a, B.f1_loop, k * 2.7); a.setVolume(.55); a.setPlaybackRate(.94 + k * .04);
+          g.add(a); loopIt(a, B.f1_loop, k * 2.7); a.setVolume(.55); a.setPlaybackRate(.94 + (k % 5) * .04); eng.push(a);
         });
+        sfx.engines = (v) => eng.forEach((a) => a.gain.gain.setTargetAtTime(v, listener.context.currentTime, .25));
       }
       listener.gain.gain.setTargetAtTime(.9, listener.context.currentTime, .4);
     }
@@ -1677,6 +1808,7 @@ async function init() {
       const st = standGroups.find((g) => g.side === side); if (st) { st.grp.getWorldPosition(kp); play(B.goal_roar, .9, 1, kp.setY(5), 20); }
     };
     sfx.sigh = () => play(B.sigh, .7, .95 + Math.random() * .1);
+    sfx.f1start = () => play(B.f1_start, .85);
     sfx.whistle = (n = 1) => { for (let k = 0; k < n; k++) setTimeout(() => play(B.whistle, .55, k === n - 1 ? 1 : 1.04), k * 420); };
     sfx.kick = (p = .5, at) => play(B.kick, .25 + p * .6, .9 + Math.random() * .2, at && at.isVector3 ? kp.copy(at) : null, 8);
     btn.addEventListener('click', async () => {
