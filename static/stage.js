@@ -549,6 +549,12 @@ async function init() {
       p.body.position.y -= .44 * q; p.body.rotation.x -= .45 * q; y *= 1 - q;
       p.arms[0].rotation.x = p.arms[1].rotation.x = -2.3 * q + p.arms[0].rotation.x * (1 - q); p.arms[0].rotation.z = -.9 * q; p.arms[1].rotation.z = .9 * q; p.elbows[0].rotation.x = p.elbows[1].rotation.x = -.1;
     }
+    p.lf = (p.lf || 0) + ((p.liftT || 0) - (p.lf || 0)) * Math.min(1, dt * 6);
+    if (p.lf > .02) {
+      const q = p.lf; y += 1.15 * q;
+      p.arms[0].rotation.x = p.arms[1].rotation.x = -3 * q + p.arms[0].rotation.x * (1 - q); p.arms[0].rotation.z = -.1; p.arms[1].rotation.z = .1; p.elbows[0].rotation.x = p.elbows[1].rotation.x = -.1;
+      p.legs[0].rotation.x = p.legs[1].rotation.x = 0; p.knees[0].rotation.x = p.knees[1].rotation.x = .15;
+    }
     if (p.rd > .02) {
       const q = p.rd;
       p.body.rotation.x += .95 * q; y = y * (1 - q) + .38 * q;
@@ -1157,6 +1163,21 @@ async function init() {
     const all = teams.flat(), busy = new Set();
     let now = 0, last = 0, atk = 0, car = teams[0][9], st = 'run', stT = 0, side = 1, tackler = null, tacklerT = 0, ruckers = [];
     let scored2 = false, pTo = null, pDur = .4, tryZ = 0, kicker = null, kicked = false, kickT = 0, good = true, sPost = .6, aimZ = 0;
+    const SQ = { x: 0, z: 0, sz: 1, rider: null }, sqKick = new THREE.Vector3(), PACK = [[.55, -.55], [.55, 0], [.55, .55], [1.3, -.3], [1.3, .3], [1.45, -.95], [1.45, .95], [2.1, 0]];
+    const startScrum = (x, z, feed) => {
+      st = 'scrum'; stT = now; SQ.f = 0; atk = feed; SQ.x = clX(Math.max(-HX + 5, Math.min(HX - 5, x))); SQ.z = clZ(z, 11); tackler = null; ruckers = [];
+      for (const p of all) { p.downT = 0; p.upAt = 0; }
+      showBug('KNOCK-ON · SCRUM');
+      if (director.cur) endCut(true);
+      if (!director.pending && !replay) camCut({ label: 'SCRUM', until: now + 11, fov: [30, 46], place(pos, look) { pos.set(SQ.x, 3.6, SQ.z + 13); look.set(SQ.x - 2.6, .6, SQ.z); } });
+    };
+    const startLineout = (x, sz, thr) => {
+      st = 'lineout'; stT = now; SQ.f = 0; atk = thr; SQ.x = clX(Math.max(-HX + 6, Math.min(HX - 6, x))); SQ.sz = sz; tackler = null; ruckers = [];
+      for (const p of all) { p.downT = 0; p.upAt = 0; p.liftT = 0; }
+      if (director.cur) endCut(true);
+      if (!director.pending && !replay) { const dd = atk ? -1 : 1; camCut({ label: 'LINEOUT', until: now + 10, fov: [32, 48], place(pos, look) { pos.set(SQ.x - dd * 6, 2.8, sz * (HZ - 13)); look.set(SQ.x, 1.2, sz * (HZ - 4.5)); const fx = look.x - pos.x, fz = look.z - pos.z, fl = Math.hypot(fx, fz) || 1; look.x += fz / fl * 2.6; look.z -= fx / fl * 2.6; } }); }
+    };
+    if (DBG) window.__rg = { scrum() { startScrum(P(car).x, P(car).z, atk); }, lineout() { startLineout(P(car).x + (atk ? -6 : 6), 1, 1 - atk); }, get st() { return st; }, tryNow() { if (st !== 'run') return; const q = P(car); q.x = (atk ? -1 : 1) * (HX - 1.5); car.broke = now + 3; } };
     car.v.position.set(2, 0, 2); car.passAt = 1.2;
     out.pokeables = () => [ball, ...all.map((q) => q.root)];
     out.poke = (obj, pt) => {
@@ -1222,7 +1243,10 @@ async function init() {
       } else if (st === 'pass') {
         busy.add(pTo); setT(pTo, P(pTo).x + d * 5, P(pTo).z); pTo.sep.active = false;
         attack(bp.x, bp.z); defend(bp.x, bp.z, 3.2);
-        if (now - stT >= pDur) { car = pTo; st = 'run'; car.passAt = now + (rnd() < .25 ? 3 : 1 + rnd() * .9); tackler = null; }
+        if (now - stT >= pDur) {
+          if (rnd() < .07) startScrum(P(pTo).x, P(pTo).z, 1 - atk);
+          else { car = pTo; st = 'run'; car.passAt = now + (rnd() < .25 ? 3 : 1 + rnd() * .9); tackler = null; }
+        }
       } else if (st === 'tackle' || st === 'ruck' || st === 'pickup') {
         const rx = ruck.x, rz = ruck.z;
         if (st === 'tackle' && now - stT > .7) { st = 'ruck'; stT = now; ruckers = [...nearestN(A, 3, rx, rz), ...nearestN(D, 2, rx, rz)]; }
@@ -1239,22 +1263,68 @@ async function init() {
         if (st === 'ruck' && now - stT > 1.6) {
           car.upAt = now; if (tackler) tackler.upAt = now;
           side = rz < 0 ? 1 : -1; tackler = null; ruckers = [];
-          if (rnd() < .15) { atk = 1 - atk; car = nearestN(teams[atk], 1, rx, rz)[0]; car.passAt = now + .9 + rnd(); } // turnover
-          else { car = A[8]; car.passAt = now + .3; }
-          st = 'pickup'; stT = now;
+          if (rnd() < .15) { atk = 1 - atk; car = nearestN(teams[atk], 1, rx, rz)[0]; car.passAt = now + .9 + rnd(); st = 'pickup'; stT = now; } // turnover
+          else if (rnd() < .14 && Math.abs(rx) < HX - 8) { car = A[8]; st = 'touch'; stT = now; kicker = A[8]; const sz = rz > 0 ? 1 : -1; sqKick.set(clX(rx + d * (11 + rnd() * 6)), BR, sz * (HZ + .8)); kicker.kick = now + .5; sfx.kick(.8, bp); showBug('KICK TO TOUCH'); }
+          else { car = A[8]; car.passAt = now + .3; st = 'pickup'; stT = now; }
         } else if (st === 'pickup' && (flat(P(car), ruck) < 1 || now - stT > 3)) { st = 'run'; car.passAt = Math.max(car.passAt, now + .2); }
+      } else if (st === 'scrum') {
+        // eight a side bind, crouch, engage and shove; the scrum-half feeds and picks up at the back
+        const cx = SQ.x, cz = SQ.z;
+        if (!SQ.f) { let ok = now - stT > 6; if (!ok) { ok = true; PACK.forEach(([b, l], i) => { if (flat(P(A[i]), { x: cx - d * (b + .55), z: cz + l }) > .8 || flat(P(D[i]), { x: cx + d * (b + .55), z: cz - l }) > .8) ok = false; }); } if (ok) SQ.f = now; }
+        const k = SQ.f ? now - SQ.f + 1.2 : Math.min(1.1, now - stT), gap = k < 2 ? .55 : 0, push = k > 2.2 ? Math.sin((k - 2.2) * 2.4) * .22 : 0;
+        PACK.forEach(([b, l], i) => {
+          const a = A[i], o = D[i]; busy.add(a); busy.add(o);
+          setT(a, cx - d * (b + gap) + push, cz + l); setT(o, cx + d * (b + gap) + push, cz - l);
+          a.v.maxSpeed = o.v.maxSpeed = k < 2 ? 4.6 : 1.2; a.sep.active = o.sep.active = false;
+          if (k > 1.2 && flat(P(a), { x: cx - d * (b + gap) + push, z: cz + l }) < .5) a.bind = 1;
+          if (k > 1.2 && flat(P(o), { x: cx + d * (b + gap) + push, z: cz - l }) < .5) o.bind = 1;
+        });
+        busy.add(A[8]); busy.add(D[8]);
+        setT(A[8], k < 3.5 ? cx - d * .3 : cx - d * 2.8, k < 3.5 ? cz + 1.3 : cz + .4); setT(D[8], cx + d * .4, cz + 1.5);
+        attack(cx - d * 4, cz); defend(cx, cz, 4.5);
+        if (k > 4.6) { endCut(); car = A[8]; ruck.set(cx - d * 2.6, 0, cz); st = 'pickup'; stT = now; side = cz < 0 ? 1 : -1; car.passAt = now + .4; showBug(''); }
+      } else if (st === 'touch') {
+        attack(sqKick.x - d * 3, sqKick.z * .6); defend(sqKick.x, sqKick.z * .6, 2);
+        if (now - stT > 2.4) startLineout(sqKick.x, Math.sign(sqKick.z), 1 - atk);
+      } else if (st === 'lineout') {
+        // two lines at right angles to touch, the hooker throws, a lock goes up on his lifters' hands
+        const sz = SQ.sz, lx = SQ.x, hook = A[1], jump = A[4], lifters = [A[3], A[6]];
+        if (!SQ.f && (now - stT > 5 || (flat(P(hook), { x: lx, z: sz * (HZ + .4) }) < .8 && flat(P(jump), { x: lx - d * .45, z: sz * (HZ - 5.35) }) < .8))) SQ.f = now;
+        const k = SQ.f ? now - SQ.f + 1.4 : Math.min(1.3, now - stT);
+        const slots = [0, 2, 3, 4, 5, 6, 7];
+        slots.forEach((i, n) => {
+          const a = A[i], o = D[i]; busy.add(a); busy.add(o);
+          const z = sz * (HZ - 2.5 - n * .95);
+          setT(a, lx - d * .45, a === jump ? sz * (HZ - 2.5 - 3 * .95) : z); setT(o, lx + d * .45, sz * (HZ - 2.5 - (n === 3 ? 3 : n) * .95));
+          a.v.maxSpeed = o.v.maxSpeed = 4.5;
+        });
+        lifters.forEach((q, n) => setT(q, lx - d * .45, sz * (HZ - 2.5 - 3 * .95) + (n ? -1 : 1) * sz * .55));
+        busy.add(hook); setT(hook, lx, sz * (HZ + .4)); hook.holdUp = k < 2.4; hook.v.maxSpeed = 4.5;
+        jump.liftT = k > 2.15 && k < 3.6 ? 1 : 0; D[4].liftT = k > 2.3 && k < 3.2 ? .6 : 0;
+        if (k > 2.4 && k < 2.6) hook.throwT = now - .1;
+        busy.add(A[8]); setT(A[8], lx - d * 2.5, sz * (HZ - 6));
+        attack(lx - d * 6, sz * (HZ - 11)); defend(lx, sz * (HZ - 10), 6);
+        if (k > 3.9) { endCut(); hook.holdUp = false; jump.liftT = 0; D[4].liftT = 0; pf.copy(bp); pTo = A[8]; pDur = .45; car = jump; st = 'pass'; stT = now; side = -sz; }
       } else if (st === 'try') {
         const k = now - stT; busy.add(car);
         // TV close-up on the try scorer
-        if (k < 2.5) { camOv.on = true; camOv.cut = false; camOv.pos.set(P(car).x - d * 5.5, 2.1, P(car).z + 4.8); camOv.look.set(P(car).x + d * .4, .55, P(car).z); camOv.fov = wideNow ? 27 : 46; } else camOv.on = false;
+        if (k < 3.3) { camOv.on = true; camOv.cut = false; camOv.pos.set(P(car).x - d * 5.5, 2.1, P(car).z + 4.8); camOv.look.set(P(car).x + d * .4, .55, P(car).z); camOv.fov = wideNow ? 27 : 46; } else camOv.on = false;
+        if (k < .05) { SQ.rider = null; SQ.tb = false; }
+        if (k > .4 && !SQ.tb) { SQ.tb = true; showBug('TRY!'); }
+        if (k > 1.25) { car.cheer = true; if (car.downT) { car.downT = 0; car.upAt = 0; } }
         for (const p of A) {
           if (p === car) continue; busy.add(p);
-          if (p.i % 2 && k < 2.6) { setT(p, P(car).x - d * 1.8, P(car).z + ((p.i % 5) - 2) * 1.1); p.cheer = flat(P(p), P(car)) < 5; }
-          else setT(p, d * (HX - 15), clZ(((p.i * 7) % 15 - 7) * 1.8));
+          const dd2 = flat(P(p), P(car));
+          if (p.i % 2 && k < 3.4) {
+            if (k > 1.2 && dd2 < 3.5) { p.sep.active = false; const a = p.i * 1.9; setT(p, P(car).x + Math.cos(a) * .75, P(car).z + Math.sin(a) * .75); if (!SQ.rider && dd2 < 1.3 && k > 1.6) SQ.rider = p; }
+            else setT(p, P(car).x - d * 1.8, P(car).z + ((p.i % 5) - 2) * 1.1);
+            p.cheer = dd2 < 5 && p !== SQ.rider;
+          } else setT(p, d * (HX - 15), clZ(((p.i * 7) % 15 - 7) * 1.8));
           p.v.maxSpeed = 3.5;
         }
+        if (SQ.rider) { SQ.rider.rideT = k < 3.2 ? 1 : 0; if (k > 3.2) SQ.rider = null; }
         for (const p of D) { busy.add(p); setT(p, d * (HX + 1.6 + (p.i % 2) * .9), (p.i - 7) * .85); p.v.maxSpeed = 2.2; }
-        if (k > 2.8) { st = 'conv'; stT = now; teeP.set(d * (HX - 11), 0, clZ(tryZ * .5, 7)); kicker = A[9]; kicker.cam = false; kicked = false; tee.position.set(teeP.x, .075, teeP.z); tee.visible = true; }
+        if (k > 3.6) { for (const p of A) p.rideT = 0; SQ.rider = null; showBug(''); st = 'conv'; stT = now; teeP.set(d * (HX - 11), 0, clZ(tryZ * .5, 7)); kicker = A[9]; kicker.cam = false; kicked = false; tee.position.set(teeP.x, .075, teeP.z); tee.visible = true; }
       } else if (st === 'conv') {
         const k = now - stT;
         for (const p of all) busy.add(p);
@@ -1298,6 +1368,7 @@ async function init() {
 
       em.update(dt);
       for (const p of all) { const q = P(p); q.x = Math.max(-DEAD - 2, Math.min(DEAD + 2, q.x)); q.z = clZ(q.z, HZ + 2); q.y = 0; }
+      if (st === 'try' && SQ.rider) { const r = SQ.rider, q = P(r); q.x = P(car).x - Math.sin(car.yaw) * .32; q.z = P(car).z - Math.cos(car.yaw) * .32; r.v.velocity.set(0, 0, 0); }
 
       // ---------- ball
       const dd = atk ? -1 : 1;
@@ -1306,7 +1377,22 @@ async function init() {
         const s = Math.min(1, (now - stT) / pDur); bp.lerpVectors(pf, hands(pTo), s); bp.y += Math.sin(s * Math.PI) * .5;
         ball.rotation.set(0, pTo.yaw - Math.PI / 2, -s * 9);
       } else if (st === 'tackle' || st === 'ruck' || st === 'pickup') { bp.set(ruck.x - dd * .7, BR, ruck.z); ball.rotation.set(0, Math.PI / 2, 0); }
-      else if (st === 'try') { bp.copy(tryBall); ball.rotation.set(0, 0, 0); }
+      else if (st === 'try') { if (now - stT > 1.25) { bp.copy(hands(car)); bp.y = 1.9; } else bp.copy(tryBall); ball.rotation.set(0, 0, 0); }
+      else if (st === 'scrum') {
+        const k = SQ.f ? now - SQ.f + 1.2 : 0;
+        if (k < 3.3) bp.copy(hands(A[8]));
+        else { const s = Math.min(1, (k - 3.3) / 1); bp.set(SQ.x - dd * 2.6 * s, BR, SQ.z + 1.1 * (1 - s)); }
+        ball.rotation.set(0, Math.PI / 2, 0);
+      } else if (st === 'touch') {
+        const s = Math.min(1, Math.max(0, (now - stT - .5) / 1.9));
+        if (s <= 0) bp.copy(hands(A[8])); else { bp.lerpVectors(ruck, sqKick, s); bp.y = BR + .8 + 9 * s * (1 - s); } ball.rotation.set(0, 0, -s * 10);
+      } else if (st === 'lineout') {
+        const k = SQ.f ? now - SQ.f + 1.4 : 0, hook = A[1], jump = A[4];
+        if (k < 2.4) bp.set(P(hook).x, 1.55, P(hook).z - SQ.sz * .12);
+        else if (k < 3) { const s = (k - 2.4) / .6; bp.set(P(hook).x + (P(jump).x - P(hook).x) * s, 1.55 + (2.75 - 1.55) * s + 1.6 * s * (1 - s), P(hook).z + (P(jump).z - P(hook).z) * s); }
+        else bp.set(P(jump).x, .95 + 1.15 * (jump.lf || 0) + .9, P(jump).z);
+        ball.rotation.set(0, Math.PI / 2, 0);
+      }
       else if (st === 'conv') {
         const base = d > 0 ? .5 : .5 + Math.PI;
         if (!kicked) { bp.set(teeP.x, .15 + BR * 1.3, teeP.z); ball.rotation.set(0, base, -1.15); }
