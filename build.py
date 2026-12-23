@@ -24,7 +24,7 @@ OUT = os.path.join(ROOT, "site")
 DATA = os.path.join(ROOT, "data")
 STATE = os.path.join(ROOT, "state", "clashes.json")
 import hashlib as _h, pathlib as _p
-ASSET_V = _h.md5(b''.join((_p.Path(__file__).parent / 'static' / f).read_bytes() for f in ('style.css', 'app.js', 'stage.js'))).hexdigest()[:8]
+ASSET_V = _h.md5(b''.join((_p.Path(__file__).parent / 'static' / f).read_bytes() for f in ('style.css', 'app.js', 'stage.js', 'motion.js'))).hexdigest()[:8]
 SITE_URL = "https://fantasyformguide.com"
 SITE_NAME = "Fantasy Form Guide"
 CONTACT_EMAIL = "hello@fantasyformguide.com"
@@ -199,7 +199,26 @@ NAV = [
     ("/fixtures/", "Fixtures"),
     ("/fantasy-sites/", "Fantasy sites"),
 ]
-TICKER = ""
+
+ICONS = {
+    "football": '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 7.6l4.2 3-1.6 4.9H9.4l-1.6-4.9z"/><path d="M12 7.6V2.6M16.2 10.6l4.7-1.4M14.6 15.5l2.9 4M9.4 15.5l-2.9 4M7.8 10.6L3.1 9.2"/></svg>',
+    "rugby": '<svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="12" rx="10" ry="5.6" transform="rotate(-38 12 12)"/><path d="M8.3 15.7l7.4-7.4M10 12.2l1.8 1.8M11.8 10.4l1.8 1.8"/></svg>',
+    "f1": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21.5V2.5"/><path d="M5 3.5h14.5v10H5"/><path class="fill" d="M5 3.5h3.6v3.33H5zM12.3 3.5h3.6v3.33h-3.6zM8.6 6.83h3.6v3.33H8.6zM15.9 6.83h3.6v3.33h-3.6zM5 10.17h3.6v3.33H5zM12.3 10.17h3.6v3.33h-3.6z"/></svg>',
+}
+SPORTS = [
+    ("football", "/", "Football", "FPL · live", True),
+    ("rugby", "/six-nations/", "Six Nations", "from Feb", False),
+    ("f1", "/f1/", "F1", "from Mar", False),
+]
+
+
+def sport_bar(path):
+    cur = "rugby" if path.startswith("/six-nations/") else "f1" if path.startswith("/f1/") else "football"
+    pills = "".join(
+        f'<a class="sp{" on" if key == cur else ""}" href="{href}"{" aria-current=\"true\"" if key == cur else ""}>{ICONS[key]}<span>{label}</span><small class="{"live" if live else ""}">{note}</small></a>'
+        for key, href, label, note, live in SPORTS
+    )
+    return f'<div class="sports"><div class="shell sports-in" role="navigation" aria-label="Sport">{pills}</div></div>'
 
 
 def page(path, title, desc, body, bodyclass=""):
@@ -233,13 +252,13 @@ gtag('js',new Date());gtag('config','{GA_ID}');
 <meta name="theme-color" content="#f4f7ef">
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;900&family=Doto:wght@700;900&family=Schibsted+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wdth,wght@0,62..125,100..900;1,62..125,100..900&family=Schibsted+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<script>document.documentElement.classList.add('js')</script>
 <link rel="stylesheet" href="/static/style.css?v={ASSET_V}">
 {gsc}
 {ga}
 </head>
 <body class="{bodyclass}">
-<div class="ticker" aria-label="Latest"><div class="ticker-track">{TICKER}</div></div>
 <header class="top">
   <div class="shell top-in">
     <a class="logo" href="/"><span class="logo-mark">FFG</span><span class="logo-word">Fantasy<b>Form</b>Guide</span></a>
@@ -247,6 +266,7 @@ gtag('js',new Date());gtag('config','{GA_ID}');
     <nav id="nav">{nav}</nav>
   </div>
 </header>
+{sport_bar(path)}
 <main class="shell">
 {body}
 </main>
@@ -254,8 +274,8 @@ gtag('js',new Date());gtag('config','{GA_ID}');
   <div class="shell foot-in">
     <div>
       <p class="logo-word big">Fantasy<b>Form</b>Guide</p>
-      <p>Data-led fantasy football. Projections come from our own model using public data. They are estimates, not promises.</p>
-      <p class="fine">Not affiliated with the Premier League or Fantasy Premier League. Club and player names are used for information only.</p>
+      <p>Data-led fantasy sports picks, starting with Fantasy Premier League. Projections come from our own model using public data. They are estimates, not promises.</p>
+      <p class="fine">Not affiliated with the Premier League, Fantasy Premier League, Six Nations Rugby or Formula 1. Team, driver and player names are used for information only.</p>
     </div>
     <div class="foot-links">
       <a href="/about/">About and method</a><a href="/contact/">Contact</a><a href="/privacy/">Privacy and cookies</a><a href="/safer-gambling/">Safer gambling</a>
@@ -267,7 +287,12 @@ gtag('js',new Date());gtag('config','{GA_ID}');
   <div><button data-consent="no" class="chip">No thanks</button><button data-consent="yes" class="chip on">Accept</button></div>
 </div>
 <canvas id="fx" aria-hidden="true"></canvas>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/gsap.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/ScrollTrigger.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/SplitText.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/lenis@1.3.4/dist/lenis.min.js" defer></script>
 <script src="/static/app.js?v={ASSET_V}" defer></script>
+<script src="/static/motion.js?v={ASSET_V}" defer></script>
 <script type="module" src="/static/stage.js?v={ASSET_V}"></script>
 </body>
 </html>
@@ -309,7 +334,6 @@ def board(items, metric_key="proj", fmt=lambda v: f"{v:.1f}", label="pts", cls="
 
 # ================================================================ build
 def build(cache=False):
-    global TICKER
     boot = fetch("bootstrap-static/", cache)
     fixtures = fetch("fixtures/", cache)
     teams = {t["id"]: t for t in boot["teams"]}
@@ -340,19 +364,6 @@ def build(cache=False):
     stamp = datetime.now(timezone.utc).astimezone(UK).strftime("%-d %B %Y, %H:%M")
 
     clashes = update_clashes(events, players, pool, gw, nxt["deadline_time"], cache)
-
-    # ---- ticker
-    items = [f"GW{gw} DEADLINE {deadline_uk.strftime('%a %-d %b %H:%M').upper()}"]
-    items += [f"CAPTAIN #{i + 1} {p['name'].upper()} {p['proj']:.1f}" for i, p in enumerate(pool[:3])]
-    doubts = sorted([p for p in players if p["own"] >= 8 and p["news"] and (p["chance"] or 0) < 100], key=lambda p: -p["own"])[:4]
-    items += [f"{p['name'].upper()} {p['chance']}% · {p['news'][:48].upper()}" for p in doubts]
-    risers = sorted([p for p in players if p["rise"] > 0], key=lambda p: -p["own"])[:3]
-    items += [f"PRICE RISE {p['name'].upper()} {price(p['price'])}" for p in risers]
-    diff = next((p for p in pool if p["own"] < 3), None)
-    if diff:
-        items.append(f"DIFFERENTIAL {diff['name'].upper()} {diff['own']:.1f}% OWNED")
-    seq = "".join(f"<span>{esc(t)}</span>" for t in items)
-    TICKER = seq + seq  # doubled for a seamless loop
 
     if os.path.exists(OUT):
         shutil.rmtree(OUT)
@@ -579,6 +590,46 @@ def build(cache=False):
 </section>"""
     write("/fantasy-sites/", page("/fantasy-sites/", f"Fantasy Football Sites UK: Free and Paid Games Compared | {SITE_NAME}",
                                   "The main fantasy football games for UK players: free official games like FPL, FPL Draft and UCL Fantasy, plus paid fantasy sites (18+).", body))
+
+    # ---- coming soon: other sports
+    def soon_page(sport, kicker, title, lede, season, feats, note):
+        feat_html = "".join(f'<div class="feat"><span class="feat-n">{i + 1:02d}</span><b>{esc(t)}</b><p>{esc(d)}</p></div>' for i, (t, d) in enumerate(feats))
+        return f"""
+<section class="soon">
+  <div class="soon-l">
+    <p class="kicker">{esc(kicker)}</p>
+    <h1 class="mega">{title}</h1>
+    <p class="lede">{lede}</p>
+    <div class="cta-row"><a class="btn hot" href="/captain-clash/">Play Captain Clash</a><a class="btn ghost" href="/guess/">Today's player puzzle</a></div>
+    <p class="fine">{esc(note)}</p>
+  </div>
+  <div class="soon-r" aria-hidden="true"><div class="soon-card {sport}"><div class="soon-icon">{ICONS[sport]}</div><span class="soon-tag">Coming soon</span><b>{esc(season)}</b></div></div>
+</section>
+<h2 class="sec rv">What's coming</h2>
+<section class="feats rv">{feat_html}</section>
+"""
+
+    write("/six-nations/", page("/six-nations/", f"Fantasy Six Nations 2027 Tips and Picks: Coming Soon | {SITE_NAME}",
+        "Fantasy Six Nations picks for 2027, round by round: who is starting, who is in form and who to captain. Launching before the Championship starts.",
+        soon_page("rugby", "Coming February 2027", "Fantasy<br><em>Six Nations</em>",
+                  "Round-by-round picks for the Six Nations fantasy game: who is starting, who is in form and who is worth the captaincy.",
+                  "Six Nations 2027",
+                  [("Picks for every round", "Our best XV for each round, with the reasoning, ready before the first deadline."),
+                   ("Team news tracker", "Who has been named to start and who is on the bench, updated as each squad is announced."),
+                   ("Captain shortlist", "The players most likely to rack up points this round, ranked."),
+                   ("Rugby Guess the Player", "A daily mystery player puzzle for the Championship.")],
+                  "England, France, Ireland, Italy, Scotland and Wales over five rounds from February to March. Not affiliated with Six Nations Rugby."), "sport-soon"))
+
+    write("/f1/", page("/f1/", f"F1 Fantasy 2027 Tips and Picks: Coming Soon | {SITE_NAME}",
+        "F1 Fantasy tips for the 2027 season, race by race: the best drivers and constructors for your budget and when to use your boosts.",
+        soon_page("f1", "Coming March 2027", "F1<br><em>Fantasy</em>",
+                  "Race-by-race picks for the official F1 Fantasy game: which drivers and constructors to pick, who is good value and when to play your boosts.",
+                  "2027 season",
+                  [("Driver and team projections", "Expected points for every driver and constructor, built from race and qualifying pace."),
+                   ("Value picks", "Who scores the most for their price, so your budget goes further."),
+                   ("Boost and chip timing", "Which race weekends suit your boosts and chips best."),
+                   ("Head-to-head game", "A Captain Clash for race weekends: call which driver scores more.")],
+                  "The 2027 season starts in March. Not affiliated with Formula 1."), "sport-soon"))
 
     # ---- static pages
     write("/about/", page("/about/", f"About and Method | {SITE_NAME}",

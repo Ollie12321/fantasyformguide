@@ -262,7 +262,7 @@
       var html = '<div class="guess-top"><div class="mystery"><span class="q">?</span><div><b>Puzzle #' + (dayIdx + 1) + '</b>' +
         '<span class="muted">Guess ' + Math.min(S.guesses.length + (S.done ? 0 : 1), MAX) + ' of ' + MAX + '</span></div></div>' +
         '<div class="score-box fire"><b>' + stats.streak + '</b><span>Streak</span></div><div class="score-box"><b>' + stats.won + '/' + stats.played + '</b><span>Solved</span></div></div>';
-      if (!S.done) html += '<div class="ac"><input id="g-in" autocomplete="off" placeholder="Type a player name…" aria-label="Guess a player"><ul id="g-list" hidden></ul></div>';
+      if (!S.done) html += '<div class="ac"><input id="g-in" autocomplete="off" placeholder="Type a player name…" aria-label="Guess a player"><ul id="g-list" data-lenis-prevent hidden></ul></div>';
       html += '<div class="g-head"><span>Player</span><span>Team</span><span>Pos</span><span>Price</span><span>Goals</span><span>Assists</span><span>Owned</span></div>';
       S.guesses.forEach(function (id) {
         var g = byId[id]; if (!g) return;

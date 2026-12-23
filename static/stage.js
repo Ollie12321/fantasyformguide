@@ -6,7 +6,7 @@ async function init() {
   const THREE = await import('https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js');
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const cards = JSON.parse(canvas.dataset.cards || '[]');
-  try { await Promise.all([document.fonts.load('900 100px "Big Shoulders Display"'), document.fonts.load('900 100px "Doto"')]); } catch (e) {}
+  try { await Promise.all([document.fonts.load('900 100px "Archivo"'), document.fonts.load('italic 900 100px "Archivo"'), document.fonts.load('800 100px "Archivo"')]); } catch (e) {}
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
@@ -125,14 +125,14 @@ async function init() {
       g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h);
       g.fillStyle = '#13a052'; g.fillRect(0, 0, w, 150);
       g.fillStyle = '#c6f432'; g.fillRect(0, 150, w, 14);
-      g.fillStyle = '#ffffff'; g.font = '900 64px "Doto", monospace'; g.fillText('0' + (i + 1), 40, 100);
-      g.font = '900 34px "Doto", monospace'; g.textAlign = 'right'; g.fillText('CAPTAIN', w - 40, 92); g.textAlign = 'left';
-      g.fillStyle = '#0d1f16'; let fs = 120; g.font = `900 ${fs}px "Big Shoulders Display", sans-serif`;
-      const nm = c.n.toUpperCase(); while (g.measureText(nm).width > w - 80 && fs > 50) { fs -= 6; g.font = `900 ${fs}px "Big Shoulders Display", sans-serif`; }
+      g.fillStyle = '#ffffff'; g.font = '900 64px "Archivo", sans-serif'; g.fillText('0' + (i + 1), 40, 100);
+      g.font = '900 34px "Archivo", sans-serif'; g.textAlign = 'right'; g.fillText('CAPTAIN', w - 40, 92); g.textAlign = 'left';
+      g.fillStyle = '#0d1f16'; let fs = 120; g.font = `900 ${fs}px "Archivo", sans-serif`;
+      const nm = c.n.toUpperCase(); while (g.measureText(nm).width > w - 80 && fs > 50) { fs -= 6; g.font = `900 ${fs}px "Archivo", sans-serif`; }
       g.fillText(nm, 40, 300);
-      g.fillStyle = '#5f7266'; g.font = '700 38px "Big Shoulders Display", sans-serif'; g.fillText(`${c.t} · ${c.p} · ${c.f}`.toUpperCase(), 40, 360);
-      g.fillStyle = '#13a052'; g.font = '900 210px "Doto", monospace'; g.fillText(c.v.toFixed(1), 32, 610);
-      g.fillStyle = '#5f7266'; g.font = '900 30px "Doto", monospace'; g.fillText('PROJECTED POINTS', 44, 670);
+      g.fillStyle = '#5f7266'; g.font = '700 38px "Archivo", sans-serif'; g.fillText(`${c.t} · ${c.p} · ${c.f}`.toUpperCase(), 40, 360);
+      g.fillStyle = '#13a052'; g.font = '900 210px "Archivo", sans-serif'; g.fillText(c.v.toFixed(1), 32, 610);
+      g.fillStyle = '#5f7266'; g.font = '900 30px "Archivo", sans-serif'; g.fillText('PROJECTED POINTS', 44, 670);
       g.fillStyle = '#ff5a1f'; g.fillRect(0, h - 22, w, 22);
     });
     const grp = new THREE.Group();
@@ -148,11 +148,11 @@ async function init() {
   let wide = true, base = new THREE.Vector3(), look = new THREE.Vector3();
   function layout() {
     const r = canvas.getBoundingClientRect(); const w = r.width, h = r.height;
-    renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
-    wide = w > 900;
-    const pos = wide ? [[9, 3], [16, -1], [23, 3]] : [[-8, 6], [0, 9], [8, 6]];
+    renderer.setSize(w, h, false); wide = w > 900;
+    camera.aspect = w / h; camera.fov = wide ? 36 : 58; camera.updateProjectionMatrix();
+    const pos = wide ? [[12, 3], [18.2, -1], [24.4, 3]] : [[-4.25, 5], [0, 4], [4.25, 5]];
     cardObjs.forEach((o) => { const [x, z] = pos[o.i] || [0, 0]; o.x = x; o.z = z; o.ring.position.set(x, .03, z); });
-    if (wide) { base.set(-3, 15, 38); look.set(9, 3.5, -1); } else { base.set(0, 26, 58); look.set(0, 1, 8); }
+    if (wide) { base.set(-3, 15, 38); look.set(9, 3.5, -1); } else { base.set(0, 20, 36); look.set(0, 9, -20); }
   }
   layout(); addEventListener('resize', layout);
 
@@ -172,7 +172,7 @@ async function init() {
       o.grp.rotateY(Math.sin(t * .6 + o.i) * .12);
       const s = 1 + Math.sin(t * 2 + o.i) * .06; o.ring.scale.set(s, s, s); o.ring.material.opacity = .5 + Math.sin(t * 2 + o.i) * .25;
     });
-    const b = Math.abs(Math.sin(t * 2.2)); ball.position.set(5 + Math.sin(t * .5) * 3, .9 + b * 2.6, 1 + Math.cos(t * .5) * 2); ball.rotation.x = t * 3; ball.rotation.z = t * 1.7;
+    const b = Math.abs(Math.sin(t * 2.2)); ball.position.set(10 + Math.sin(t * .5) * 3, .9 + b * 2.6, 1 + Math.cos(t * .5) * 2); ball.rotation.x = t * 3; ball.rotation.z = t * 1.7;
     renderer.render(scene, camera);
   }
   if (reduce) { frame(); return; }
