@@ -36,6 +36,66 @@ UK = ZoneInfo("Europe/London")
 API = "https://fantasy.premierleague.com/api/"
 POS = {1: "GK", 2: "DEF", 3: "MID", 4: "FWD"}
 POS_LONG = {"GK": "Goalkeepers", "DEF": "Defenders", "MID": "Midfielders", "FWD": "Forwards"}
+# Club colours for the 3D players (colours only: no badges or sponsor marks).
+# shirt, shorts, socks, optional stripe / sleeve colour, keeper shirt, and a change kit for colour clashes.
+KITS = {
+    "ARS": dict(shirt="#db0007", shorts="#ffffff", socks="#ffffff", sleeve="#ffffff", gk="#c8f53c", away=dict(shirt="#f2e6c9", shorts="#13243d", socks="#f2e6c9")),
+    "AVL": dict(shirt="#7a003c", shorts="#ffffff", socks="#7a003c", sleeve="#95bfe5", gk="#ffd23f", away=dict(shirt="#ffffff", shorts="#7a003c", socks="#ffffff")),
+    "BOU": dict(shirt="#da291c", stripe="#111111", shorts="#111111", socks="#111111", gk="#2f8fe0", away=dict(shirt="#ffffff", shorts="#ffffff", socks="#ffffff")),
+    "BRE": dict(shirt="#e30613", stripe="#ffffff", shorts="#111111", socks="#e30613", gk="#ffd23f", away=dict(shirt="#1d3557", shorts="#1d3557", socks="#1d3557")),
+    "BHA": dict(shirt="#0057b8", stripe="#ffffff", shorts="#0057b8", socks="#ffffff", gk="#ffd23f", away=dict(shirt="#ffd23f", shorts="#0b1a12", socks="#ffd23f")),
+    "CHE": dict(shirt="#034694", shorts="#034694", socks="#ffffff", gk="#c8f53c", away=dict(shirt="#f2f2f2", shorts="#111111", socks="#f2f2f2")),
+    "COV": dict(shirt="#6fb6e8", shorts="#6fb6e8", socks="#6fb6e8", gk="#ffd23f", away=dict(shirt="#13243d", shorts="#13243d", socks="#13243d")),
+    "CRY": dict(shirt="#1b458f", stripe="#c4122e", shorts="#1b458f", socks="#1b458f", gk="#ffd23f", away=dict(shirt="#ffffff", shorts="#ffffff", socks="#ffffff")),
+    "EVE": dict(shirt="#003399", shorts="#ffffff", socks="#ffffff", gk="#ffd23f", away=dict(shirt="#f6a01a", shorts="#111111", socks="#f6a01a")),
+    "FUL": dict(shirt="#ffffff", shorts="#111111", socks="#ffffff", gk="#2f8fe0", away=dict(shirt="#c8102e", shorts="#111111", socks="#c8102e")),
+    "HUL": dict(shirt="#f5a12d", stripe="#111111", shorts="#111111", socks="#f5a12d", gk="#2f8fe0", away=dict(shirt="#ffffff", shorts="#ffffff", socks="#ffffff")),
+    "IPS": dict(shirt="#3a64a3", shorts="#ffffff", socks="#3a64a3", gk="#ffd23f", away=dict(shirt="#c8102e", shorts="#c8102e", socks="#c8102e")),
+    "LEE": dict(shirt="#ffffff", shorts="#ffffff", socks="#ffffff", band="#1d428a", gk="#c8f53c", away=dict(shirt="#1d428a", shorts="#1d428a", socks="#1d428a")),
+    "LIV": dict(shirt="#c8102e", shorts="#c8102e", socks="#c8102e", gk="#c8f53c", away=dict(shirt="#f2f2f2", shorts="#f2f2f2", socks="#f2f2f2")),
+    "MCI": dict(shirt="#6cabdd", shorts="#ffffff", socks="#6cabdd", gk="#ffd23f", away=dict(shirt="#13243d", shorts="#13243d", socks="#13243d")),
+    "MUN": dict(shirt="#da291c", shorts="#ffffff", socks="#111111", gk="#2f8fe0", away=dict(shirt="#ffffff", shorts="#111111", socks="#ffffff")),
+    "NEW": dict(shirt="#111111", stripe="#ffffff", shorts="#111111", socks="#111111", gk="#c8f53c", away=dict(shirt="#2f8fe0", shorts="#2f8fe0", socks="#2f8fe0")),
+    "NFO": dict(shirt="#dd0000", shorts="#ffffff", socks="#dd0000", gk="#ffd23f", away=dict(shirt="#ffffff", shorts="#111111", socks="#ffffff")),
+    "TOT": dict(shirt="#ffffff", shorts="#132257", socks="#ffffff", gk="#ffd23f", away=dict(shirt="#132257", shorts="#132257", socks="#132257")),
+    "SUN": dict(shirt="#eb172b", stripe="#ffffff", shorts="#111111", socks="#eb172b", gk="#2f8fe0", away=dict(shirt="#111111", shorts="#111111", socks="#111111")),
+}
+DEFAULT_KIT = dict(shirt="#0fa356", shorts="#ffffff", socks="#0fa356", gk="#ffd23f", away=dict(shirt="#ffffff", shorts="#0fa356", socks="#ffffff"))
+
+
+def _rgb(h):
+    h = h.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def _cdist(a, b):
+    return sum((x - y) ** 2 for x, y in zip(_rgb(a), _rgb(b))) ** .5
+
+
+def kit_for(short, away_of=None):
+    """Kit for a club; the away side switches to its change kit if the shirts are too alike."""
+    k = dict(KITS.get(short, DEFAULT_KIT))
+    if away_of is not None and (_cdist(k["shirt"], away_of["shirt"]) < 120 or _cdist(k["shorts"], away_of["shorts"]) < 40 and _cdist(k["shirt"], away_of["shirt"]) < 160):
+        k = {**k, **k["away"], "stripe": None, "sleeve": None, "band": None}
+    if away_of is not None and _cdist(k["gk"], away_of["gk"]) < 90:
+        k["gk"] = "#ff5aa0"
+    k.pop("away", None)
+    return {x: y for x, y in k.items() if y}
+
+
+def match_card(fx, teams, quality):
+    """The gameweek's headline fixture, for the home-page simulation."""
+    if not fx:
+        return None
+    best = max(fx, key=lambda m: quality.get(m["team_h"], 0) + quality.get(m["team_a"], 0))
+    h, a = teams[best["team_h"]]["short_name"], teams[best["team_a"]]["short_name"]
+    hk = kit_for(h)
+    ak = kit_for(a, hk)
+    ko = datetime.fromisoformat(best["kickoff_time"].replace("Z", "+00:00")).astimezone(UK) if best.get("kickoff_time") else None
+    return {"h": {"n": h, **hk}, "a": {"n": a, **ak}, "label": f'{teams[best["team_h"]]["name"]} v {teams[best["team_a"]]["name"]}',
+            "when": ko.strftime("%a %-d %b, %H:%M") if ko else "this gameweek"}
+
+
 GOAL_PTS = {1: 10, 2: 6, 3: 5, 4: 4}
 CS_PTS = {1: 4, 2: 4, 3: 1, 4: 0}
 HOME_ADV, AWAY_ADV = 1.10, 0.90
@@ -252,7 +312,7 @@ gtag('js',new Date());gtag('config','{GA_ID}');
 <meta property="og:type" content="website">
 <meta name="theme-color" content="#f4f7ef">
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<script type="importmap">{{"imports":{{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}}}</script>
+<script type="importmap">{{"imports":{{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/","three/examples/jsm/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/","postprocessing":"https://cdn.jsdelivr.net/npm/postprocessing@6.37.2/build/index.js","n8ao":"https://cdn.jsdelivr.net/npm/n8ao@1.10.1/dist/N8AO.js"}}}}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wdth,wght@0,62..125,100..900;1,62..125,100..900&family=Schibsted+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
 <script>document.documentElement.classList.add('js')</script>
@@ -429,10 +489,14 @@ def build(cache=False):
         f'<div class="vs-mini"><b>{esc(pr["a"]["name"])}</b><i>vs</i><b>{esc(pr["b"]["name"])}</b></div>' for pr in cur["pairs"]
     )
 
+    # headline fixture: league position plus the pull of the biggest clubs
+    big = {"ARS": 7, "MCI": 7, "LIV": 7, "MUN": 6, "CHE": 6, "TOT": 5, "NEW": 4}
+    quality = {tid: (21 - (t.get("position") or 10)) + big.get(t["short_name"], 0) for tid, t in teams.items()}
+    match = match_card([m for m in fixtures if m.get("event") == gw], teams, quality)
     stage_data = json.dumps([{"n": p["name"], "t": p["team"], "p": p["pos"], "v": round(p["proj"], 1), "f": p["fx"]} for p in pool[:3]])
     body = f"""
 <section class="hero">
-  <canvas id="stage" data-scene="football" data-cards='{esc(stage_data)}' aria-hidden="true"></canvas>
+  <canvas id="stage" data-scene="football" data-cards='{esc(stage_data)}' data-match='{esc(json.dumps(match))}' aria-hidden="true"></canvas>
   <div class="hero-l">
     <p class="kicker">FPL · Gameweek {gw}</p>
     <h1 class="mega">Gameweek {gw}<br><em>form guide</em></h1>
