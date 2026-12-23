@@ -1014,7 +1014,7 @@ def build(cache=False):
     # ---- static pages
     write("/about/", page("/about/", f"About and Method | {SITE_NAME}",
                           "How Fantasy Form Guide works: a model built on expected goals, expected assists, minutes and fixture strength.",
-                          page_head("About", "No hunches. Just numbers.", "Fantasy Form Guide turns public football data into simple fantasy picks, and explains every one.") + """
+                          vis_head("engine", None, "About", "No hunches. Just numbers.", "Fantasy Form Guide turns public football data into simple fantasy picks, and explains every one. Tap the machine to run the model.") + """
 <section class="panel"><div class="panel-h"><h2>How the projections work</h2></div><ol class="steps">
 <li><b>Team ratings.</b> Each team gets attack and defence ratings, blending season-long expected goals (70%) with the last six results (30%).</li>
 <li><b>Fixture strength.</b> For every match we estimate how many goals each side should score, with a small home advantage.</li>
@@ -1024,10 +1024,10 @@ def build(cache=False):
 <p>The model rebuilds twice a day from the public FPL data. Football is chaotic, so treat projections as one input alongside your own judgement.</p></section>
 <section class="panel"><div class="panel-h"><h2>Independent</h2></div><p>We are not connected to the Premier League, Fantasy Premier League or any club. If we ever earn money from a link on this site, we will say so clearly next to it.</p></section>"""))
     write("/contact/", page("/contact/", f"Contact | {SITE_NAME}", "Get in touch with Fantasy Form Guide.",
-                            page_head("Contact", "Say hello", "Questions, corrections, partnership or sponsorship ideas: we read everything.") +
+                            vis_head("plane", None, "Contact", "Say hello", "Questions, corrections, partnership or sponsorship ideas: we read everything.") +
                             f'<p class="bigmail"><a href="mailto:{CONTACT_EMAIL}">{CONTACT_EMAIL}</a></p>'))
     write("/privacy/", page("/privacy/", f"Privacy and Cookies | {SITE_NAME}", "How Fantasy Form Guide uses cookies and data.",
-                            page_head("The small print", "Privacy and cookies", "Short version: analytics only if you say yes, and game progress stays on your device.") + f"""
+                            vis_head("vault", None, "The small print", "Privacy and cookies", "Short version: analytics only if you say yes, and game progress stays on your device.") + f"""
 <section class="panel"><h2>Analytics</h2><p>If you accept analytics cookies, we use Google Analytics to count visits and see which pages are useful. It records things like pages viewed, device type and rough location (city level). It does not tell us who you are. If you decline, analytics stays off.</p>
 <p><button class="chip" id="reset-consent">Change cookie choice</button></p></section>
 <section class="panel"><h2>Games</h2><p>Captain Clash calls and Guess the Player streaks are stored only in your browser's local storage. We never see them.</p></section>

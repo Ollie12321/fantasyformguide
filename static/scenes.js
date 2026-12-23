@@ -503,6 +503,115 @@ async function init() {
       };
     },
 
+    // about: the model as a machine. Data drops through four rings (the steps of the method) into a ball that glows with points
+    async engine() {
+      const { RoundedBoxGeometry } = await import('three/addons/geometries/RoundedBoxGeometry.js');
+      const STEPS = [['TEAM RATINGS', '#2f8fe0'], ['FIXTURES', '#0fa356'], ['PLAYER OUTPUT', '#ff5a1f'], ['MINUTES', '#e0a800']];
+      const rings = STEPS.map(([txt, col], i) => {
+        const y = 6.2 - i * 1.25, m = std(col, { emissive: col, emissiveIntensity: .35, metalness: .2, roughness: .35 });
+        const r = new THREE.Mesh(new THREE.TorusGeometry(1.5 - i * .12, .09, 14, 80), m); r.rotation.x = Math.PI / 2; r.position.y = y; scene.add(r);
+        const c = chip(txt, col, '#fff', 1.7); c.position.set(2.75 - i * .1, y, 0); scene.add(c);
+        return { r, m, y, c, pulse: 0 };
+      });
+      const ballM = std('#ffffff', { roughness: .35, flatShading: true, emissive: '#c8f53c', emissiveIntensity: 0 });
+      const ball = new THREE.Mesh(new THREE.IcosahedronGeometry(.85, 1), ballM); ball.position.y = 1.15; ball.castShadow = true; scene.add(ball);
+      const base = new THREE.Mesh(new RoundedBoxGeometry(2.6, .3, 2.6, 3, .08), std('#0b1a12', { roughness: .3, metalness: .2 })); base.position.y = .15; base.receiveShadow = true; scene.add(base);
+      const out = card({ top: 'Out comes', title: 'Projections', sub: 'Updated twice a day', col: '#0fa356' }, 2.6); out.position.set(-2.9, 1.6, 0); scene.add(out);
+      const N = small ? 70 : 140, im = new THREE.InstancedMesh(new THREE.BoxGeometry(.1, .1, .1), new THREE.MeshStandardMaterial({ roughness: .4 }), N);
+      const cols = STEPS.map((x) => new THREE.Color(x[1])), cc = new THREE.Color(), o = new THREE.Object3D(), P = [];
+      for (let i = 0; i < N; i++) { P.push({ a: rnd() * 6.28, r: .2 + rnd() * .9, y: 7.6 + rnd() * 7, v: 1.3 + rnd() * 1.2, s: rnd() * 6 }); im.setColorAt(i, cc.copy(cols[i % 4])); }
+      scene.add(im);
+      let glow = 0, Tn = 0;
+      const ray = new THREE.Raycaster(), m = new THREE.Vector2();
+      cv.addEventListener('click', (e) => { const r = cv.getBoundingClientRect(); m.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(m, camera); if (ray.intersectObjects([ball, ...rings.map((x) => x.r)]).length) { glow = 1.6; rings.forEach((x, i) => { x.pulse = Tn + i * .12; }); popConfetti(0, 2, 0, 120); dispatchEvent(new CustomEvent('ffg:poke', { detail: { what: 'Model run', x: e.clientX, y: e.clientY } })); } });
+      cv.addEventListener('pointermove', (e) => { const r = cv.getBoundingClientRect(); m.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(m, camera); cv.style.cursor = ray.intersectObject(ball).length ? 'pointer' : ''; });
+      return {
+        cam: { wide: [[0, 4.2, 14], [0, 3.6, 0]], narrow: [[0, 5, 21], [0, 3.8, 0]] },
+        update(t, dt) {
+          Tn = t;
+          P.forEach((p, i) => {
+            p.y -= p.v * dt * (1 + glow); if (p.y < 1.3) { p.y = 7.6 + rnd() * 2; glow = Math.min(1.6, glow + .04); }
+            const k = Math.max(0, Math.min(1, (p.y - 1.3) / 6)), rr = p.r * (.3 + k * .7), a = p.a + t * (1.2 + p.s * .1);
+            o.position.set(Math.cos(a) * rr, p.y, Math.sin(a) * rr); o.rotation.set(t * 2 + p.s, t * 3, 0); o.scale.setScalar(.6 + k * .6); o.updateMatrix(); im.setMatrixAt(i, o.matrix);
+          });
+          im.instanceMatrix.needsUpdate = true;
+          glow *= Math.exp(-dt * 1.4);
+          ballM.emissiveIntensity = .15 + glow * .6; ball.rotation.y += dt * (.6 + glow * 3); ball.scale.setScalar(1 + glow * .08);
+          rings.forEach((x, i) => { const p = Math.max(0, 1 - Math.abs(t - x.pulse) * 3); x.r.rotation.z = t * (i % 2 ? -.5 : .5); x.m.emissiveIntensity = .35 + Math.max(p, Math.pow(Math.max(0, Math.sin(t * 2 - i * .8)), 8)) * 1.6; x.r.scale.setScalar(1 + p * .15); });
+          out.position.y = 1.6 + Math.sin(t * 1.3) * .08;
+        },
+      };
+    },
+
+    // contact: a paper plane looping round an envelope; tap it for a barrel roll
+    async plane() {
+      const { RoundedBoxGeometry } = await import('three/addons/geometries/RoundedBoxGeometry.js');
+      const g = new THREE.BufferGeometry();
+      // a folded dart: nose at +z, two wings and a keel
+      g.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 1.2, -.9, .05, -.6, 0, 0, -.45, 0, 0, 1.2, 0, 0, -.45, .9, .05, -.6, 0, 0, 1.2, 0, -.28, -.5, 0, 0, -.45], 3));
+      g.computeVertexNormals();
+      const plane = new THREE.Mesh(g, std('#ffffff', { side: THREE.DoubleSide, roughness: .5, emissive: '#c8f53c', emissiveIntensity: .25 })); plane.castShadow = true; plane.scale.setScalar(1.25);
+      const P = new THREE.Group(); P.add(plane); scene.add(P);
+      const env = new THREE.Group(); scene.add(env);
+      const body = new THREE.Mesh(new RoundedBoxGeometry(2.4, 1.5, .14, 3, .05), std('#ffffff', { roughness: .5 })); body.castShadow = true; env.add(body);
+      const flapG = new THREE.BufferGeometry(); flapG.setAttribute('position', new THREE.Float32BufferAttribute([-1.2, .75, .08, 1.2, .75, .08, 0, -.1, .1], 3)); flapG.computeVertexNormals();
+      const flap = new THREE.Mesh(flapG, std('#c8f53c', { side: THREE.DoubleSide, roughness: .5 })); env.add(flap);
+      const seal = new THREE.Mesh(new THREE.CylinderGeometry(.2, .2, .06, 32), std('#ff5a1f', { roughness: .4 })); seal.rotation.x = Math.PI / 2; seal.position.set(0, .05, .13); env.add(seal);
+      env.position.set(0, 2.4, 0); env.rotation.x = -.15;
+      const trailN = 60, trail = new THREE.Line(new THREE.BufferGeometry().setFromPoints(Array.from({ length: trailN }, () => new THREE.Vector3())), new THREE.LineDashedMaterial({ color: '#0fa356', dashSize: .18, gapSize: .14, transparent: true, opacity: .7 }));
+      scene.add(trail);
+      const hist = []; let roll = 0, Tn = 0;
+      const ray = new THREE.Raycaster(), m = new THREE.Vector2(), path = (u, v) => v.set(Math.sin(u) * 3.6, 2.6 + Math.sin(u * 2) * .9, Math.sin(u * 2) * 1.6);
+      const pos = new THREE.Vector3(), ahead = new THREE.Vector3();
+      cv.addEventListener('click', (e) => { const r = cv.getBoundingClientRect(); m.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(m, camera); if (ray.intersectObjects([plane, body, flap]).length) { roll = 1; popConfetti(pos.x, pos.y, pos.z, 100); dispatchEvent(new CustomEvent('ffg:poke', { detail: { what: 'Barrel roll', x: e.clientX, y: e.clientY } })); } });
+      cv.addEventListener('pointermove', (e) => { const r = cv.getBoundingClientRect(); m.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(m, camera); cv.style.cursor = ray.intersectObjects([plane, body, flap]).length ? 'pointer' : ''; });
+      return {
+        cam: { wide: [[0, 3.6, 12], [0, 2.6, 0]], narrow: [[0, 4.4, 18], [0, 2.8, 0]] },
+        update(t, dt) {
+          Tn = t; const u = t * .7;
+          path(u, pos); path(u + .05, ahead); P.position.copy(pos); P.lookAt(ahead);
+          roll = Math.max(0, roll - dt * .8); plane.rotation.z = Math.sin(u) * -.5 + (1 - roll) * 0 + (roll > 0 ? (1 - roll) * Math.PI * 2 : 0);
+          hist.unshift(pos.clone()); if (hist.length > trailN) hist.pop();
+          const a = trail.geometry.attributes.position; for (let i = 0; i < trailN; i++) { const h = hist[Math.min(i, hist.length - 1)]; a.setXYZ(i, h.x, h.y, h.z); } a.needsUpdate = true; trail.computeLineDistances();
+          env.position.y = 2.4 + Math.sin(t * 1.4) * .12; env.rotation.y = Math.sin(t * .5) * .3;
+          seal.scale.setScalar(1 + Math.pow(Math.max(0, Math.sin(t * 2.5)), 12) * .25);
+        },
+      };
+    },
+
+    // privacy: a padlock that clicks shut, with your data orbiting safely inside a ring
+    async vault() {
+      const { RoundedBoxGeometry } = await import('three/addons/geometries/RoundedBoxGeometry.js');
+      const L = new THREE.Group(); L.position.y = 1.8; scene.add(L);
+      const gold = new THREE.MeshStandardMaterial({ color: '#0fa356', metalness: .55, roughness: .3 });
+      const body = new THREE.Mesh(new RoundedBoxGeometry(2.2, 1.8, .9, 4, .2), gold); body.castShadow = true; L.add(body);
+      const hole = new THREE.Mesh(new THREE.CylinderGeometry(.18, .18, .1, 24), std('#0b1a12')); hole.rotation.x = Math.PI / 2; hole.position.set(0, .15, .46); L.add(hole);
+      const slot = new THREE.Mesh(new THREE.BoxGeometry(.12, .45, .1), std('#0b1a12')); slot.position.set(0, -.15, .46); L.add(slot);
+      const shackle = new THREE.Mesh(new THREE.TorusGeometry(.72, .16, 16, 48, Math.PI), new THREE.MeshStandardMaterial({ color: '#cfd8d3', metalness: .9, roughness: .2 })); shackle.castShadow = true;
+      const legs = [-.72, .72].map((x) => { const l = new THREE.Mesh(new THREE.CylinderGeometry(.16, .16, .7, 20), shackle.material); l.position.set(x, -.35, 0); return l; });
+      const S = new THREE.Group(); S.add(shackle, ...legs); S.position.y = .95; L.add(S);
+      const ringM = new THREE.MeshBasicMaterial({ color: '#c8f53c', transparent: true, opacity: .6, toneMapped: false });
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(2.6, .025, 8, 120), ringM); ring.rotation.x = Math.PI / 2 - .25; ring.position.y = 1.8; scene.add(ring);
+      const chips = ['STREAKS', 'PICKS', 'SQUAD', 'POINTS'].map((txt, i) => { const c = chip(txt, i % 2 ? '#0b1a12' : '#ffffff', i % 2 ? '#c8f53c' : '#0b1a12', 1.2); scene.add(c); return c; });
+      const label = chip('STAYS ON YOUR DEVICE', '#0fa356', '#ffffff', 2.4); label.position.set(0, 4.15, .6); scene.add(label);
+      let open = 0, want = 0, Tn = 0, lastToggle = 0;
+      const ray = new THREE.Raycaster(), m = new THREE.Vector2();
+      cv.addEventListener('click', (e) => { const r = cv.getBoundingClientRect(); m.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(m, camera); if (ray.intersectObject(L, true).length) { want = want ? 0 : 1; lastToggle = Tn; if (!want) popConfetti(0, 3, 0, 90); dispatchEvent(new CustomEvent('ffg:poke', { detail: { what: want ? 'Unlocked' : 'Locked', x: e.clientX, y: e.clientY } })); } });
+      cv.addEventListener('pointermove', (e) => { const r = cv.getBoundingClientRect(); m.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(m, camera); cv.style.cursor = ray.intersectObject(L, true).length ? 'pointer' : ''; });
+      return {
+        cam: { wide: [[0, 3, 11.5], [0, 2, 0]], narrow: [[0, 3.6, 17], [0, 2.4, 0]] },
+        update(t, dt) {
+          Tn = t;
+          if (t - lastToggle > 6) { want = (Math.floor(t / 4) % 3 === 0) ? 1 : 0; }
+          open += (want - open) * Math.min(1, dt * (want ? 4 : 10));
+          S.position.y = .95 + open * .55; S.rotation.y = open * 1.1;
+          L.rotation.y = Math.sin(t * .6) * .35; L.position.y = 1.8 + Math.sin(t * 1.2) * .08;
+          chips.forEach((c, i) => { const a = t * .5 + i / chips.length * Math.PI * 2; c.position.set(Math.cos(a) * 2.6, 1.8 + Math.sin(a) * .64, Math.sin(a) * 2.5); });
+          ringM.opacity = .45 + (1 - open) * .3;
+        },
+      };
+    },
+
     // fantasy sites: a gold cup on a plinth, confetti, sparkle
     async trophy() {
       const [{ RoomEnvironment }, { RoundedBoxGeometry }] = await Promise.all([import('three/addons/environments/RoomEnvironment.js'), import('three/addons/geometries/RoundedBoxGeometry.js')]);
