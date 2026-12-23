@@ -313,9 +313,10 @@ gtag('js',new Date());gtag('config','{GA_ID}');
 <meta name="theme-color" content="#f4f7ef">
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <script type="importmap">{{"imports":{{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/","three/examples/jsm/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/","postprocessing":"https://cdn.jsdelivr.net/npm/postprocessing@6.37.2/build/index.js","n8ao":"https://cdn.jsdelivr.net/npm/n8ao@1.10.1/dist/N8AO.js"}}}}</script>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>{'<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js" crossorigin>' if ('id="stage"' in body or 'id="vis"' in body) else ''}
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wdth,wght@0,62..125,100..900;1,62..125,100..900&family=Schibsted+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
-<script>document.documentElement.classList.add('js')</script>
+<script>(function(d){{d.classList.add('js');try{{var q=new URLSearchParams(location.search).get('tod'),n=new Date(),r=Math.PI/180,y=(Date.UTC(n.getUTCFullYear(),n.getUTCMonth(),n.getUTCDate())-Date.UTC(n.getUTCFullYear(),0,0))/864e5,dc=-23.44*r*Math.cos(2*Math.PI/365*(y+10)),h=(n.getUTCHours()+n.getUTCMinutes()/60-.1-12)*15*r,la=52.5*r,e=Math.asin(Math.sin(la)*Math.sin(dc)+Math.cos(la)*Math.cos(dc)*Math.cos(h))/r;d.classList.add('tod-'+(q||(e<-4?'night':e<10?'dusk':'day')))}}catch(x){{}}}})(document.documentElement)</script>
 <link rel="stylesheet" href="/static/style.css?v={ASSET_V}">
 {gsc}
 {ga}
@@ -697,8 +698,8 @@ def build(cache=False):
     match = match_card([m for m in fixtures if m.get("event") == gw], teams, quality)
     stage_data = json.dumps([{"n": p["name"], "t": p["team"], "p": p["pos"], "v": round(p["proj"], 1), "f": p["fx"]} for p in pool[:3]])
     body = f"""
-<section class="hero">
-  <canvas id="stage" data-scene="football" data-cards='{esc(stage_data)}' data-match='{esc(json.dumps(match))}' aria-hidden="true"></canvas>
+<section class="hero" data-scene="football">
+  <canvas id="stage" data-scene="football" data-cards='{esc(stage_data)}' data-match='{esc(json.dumps(match))}' aria-hidden="true"></canvas><div class="poster" aria-hidden="true"></div>
   <div class="hero-l">
     <p class="kicker">FPL · Gameweek {gw}</p>
     <h1 class="mega">Gameweek {gw}<br><em>form guide</em></h1>
@@ -880,8 +881,8 @@ def build(cache=False):
     def soon_page(sport, kicker, title, lede, season, feats, note, card):
         feat_html = "".join(f'<div class="feat"><span class="feat-n">{i + 1:02d}</span><b>{esc(t)}</b><p>{esc(d)}</p></div>' for i, (t, d) in enumerate(feats))
         return f"""
-<section class="hero">
-  <canvas id="stage" data-scene="{sport}" data-cards='{esc(json.dumps([card]))}' aria-hidden="true"></canvas>
+<section class="hero" data-scene="{sport}">
+  <canvas id="stage" data-scene="{sport}" data-cards='{esc(json.dumps([card]))}' aria-hidden="true"></canvas><div class="poster" aria-hidden="true"></div>
   <div class="hero-l">
     <p class="kicker">{esc(kicker)}</p>
     <h1 class="mega">{title}</h1>

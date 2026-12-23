@@ -6,6 +6,15 @@ if (cv) init().catch((e) => { console.warn('vis', e); cv.remove(); });
 async function init() {
   const THREE = await import('three');
   const kind = cv.dataset.vis, D = JSON.parse(cv.dataset.d || 'null');
+  // clip mode (?clip=1): the scene fills a vertical 9:16 frame for social videos, rendered frame by frame
+  const QS = new URLSearchParams(location.search), CLIP = QS.has('clip');
+  if (CLIP) {
+    document.documentElement.classList.add('clip');
+    const ov = document.createElement('div'); ov.className = 'clipov';
+    const e = (s) => String(s || '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+    ov.innerHTML = `<p>${e(QS.get('k') || document.querySelector('.vhead .kicker')?.textContent)}</p><h2>${e(QS.get('h') || document.querySelector('.vhead h1')?.textContent)}</h2><span>fantasyformguide.com</span>`;
+    document.body.appendChild(ov);
+  }
   const small = innerWidth <= 900, reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   try { await Promise.all(['900', 'italic 900', '800', '700'].map((w) => document.fonts.load(`${w} 100px "Archivo"`))); } catch (e) {}
 
@@ -437,9 +446,9 @@ async function init() {
   let wide = true;
   function layout() {
     const r = cv.getBoundingClientRect(), w = r.width, h = r.height;
-    renderer.setSize(w, h, false); wide = w > 900;
-    camera.aspect = w / h; camera.fov = wide ? 35 : 46;
-    if (wide) camera.setViewOffset(w, h, -w * .2, 0, w, h); else camera.setViewOffset(w, h, 0, -h * .23, w, h);
+    renderer.setSize(w, h, false); wide = w > 900 && !CLIP;
+    camera.aspect = w / h; camera.fov = wide ? 35 : CLIP ? 50 : 46;
+    if (CLIP) camera.setViewOffset(w, h, 0, -h * .06, w, h); else if (wide) camera.setViewOffset(w, h, -w * .2, 0, w, h); else camera.setViewOffset(w, h, 0, -h * .23, w, h);
     camera.updateProjectionMatrix();
     const [b, l] = wide ? S.cam.wide : S.cam.narrow; base.set(...b); look.set(...l);
     if (S.controls) { camera.position.copy(base); S.controls.target.copy(look); S.controls.update(); }
@@ -447,14 +456,20 @@ async function init() {
   layout(); addEventListener('resize', layout);
   let mx = 0, my = 0; addEventListener('pointermove', (e) => { mx = e.clientX / innerWidth - .5; my = e.clientY / innerHeight - .5; });
   let visible = true; new IntersectionObserver(([e]) => { visible = e.isIntersecting; }).observe(cv);
-  const clock = new THREE.Clock(); let last = 0;
+  const clock = new THREE.Clock(); let last = 0; const cOff = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
   function frame(tt) {
     const t = tt ?? clock.getElapsedTime(), dt = Math.min(.05, t - last); last = t;
-    if (!S.controls) { camera.position.set(base.x + mx * 1.6 + Math.sin(t * .15) * .4, base.y - my * .8, base.z); camera.lookAt(look); }
+    if (CLIP) {
+      // social clip: dolly in over the first seconds, then a slow orbit
+      const e = 1 - Math.pow(1 - Math.min(1, t / 2.8), 3);
+      cOff.copy(base).sub(look).multiplyScalar(1 - e * .45).applyAxisAngle(UP, -.5 + e * .5 + Math.max(0, t - 2.8) * .045);
+      camera.position.copy(look).add(cOff); camera.lookAt(look);
+    } else if (!S.controls) { camera.position.set(base.x + mx * 1.6 + Math.sin(t * .15) * .4, base.y - my * .8, base.z); camera.lookAt(look); }
     S.update(t, dt);
     for (let i = oneShots.length - 1; i >= 0; i--) if (!oneShots[i](t, dt)) oneShots.splice(i, 1);
     renderer.render(scene, camera);
   }
+  if (CLIP) { window.__clipFrame = (t) => frame(t); cv.classList.add('live'); window.__clipReady = true; return; }
   if (reduce) { frame(8); cv.classList.add('live'); return; }
   renderer.setAnimationLoop(() => { if (visible && !document.hidden) frame(); });
   cv.classList.add('live');

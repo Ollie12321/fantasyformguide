@@ -490,17 +490,17 @@ main > .panel + .panel { margin-top: 20px; }
 @media (prefers-reduced-motion: reduce) { .tvwipe { display: none; } }
 
 /* the hero follows the real time of day: golden at dusk, floodlit and dark after sunset */
-.hero.tod-dusk::before { background: linear-gradient(180deg, #f3b98c 0%, #f7d6b4 40%, #f1ead8 64%, rgba(242, 245, 239, 0) 100%); }
-.hero.tod-night::before { background: linear-gradient(180deg, #08111f 0%, #0f1d31 55%, #1b2a33 80%, rgba(242, 245, 239, 0) 100%); }
-.hero.tod-night::after { background: linear-gradient(90deg, rgba(8, 16, 28, .95) 0%, rgba(8, 16, 28, .9) 34%, rgba(8, 16, 28, .74) 46%, rgba(8, 16, 28, .32) 57%, rgba(8, 16, 28, 0) 68%); }
-.hero.tod-night .mega { color: #fff; }
-.hero.tod-night .mega em { color: var(--lime); }
-.hero.tod-night .kicker { color: var(--lime); }
-.hero.tod-night .hero-l .lede { color: #e2eae4; text-shadow: 0 0 14px rgba(8, 16, 28, .95), 0 0 3px rgba(8, 16, 28, .9); }
-.hero.tod-night .hero-l .dl-label, .hero.tod-night .hero-l .fine { color: #b8c6bd; text-shadow: none; }
-.hero.tod-night .sb-cap { background: rgba(8, 16, 28, .8); color: #e2eae4; }
-@media (max-width: 900px) { .hero.tod-night::after { background: linear-gradient(180deg, rgba(8, 16, 28, .2) 0%, rgba(8, 16, 28, .9) 10%, rgba(8, 16, 28, .9) 58%, rgba(8, 16, 28, 0) 70%); } }
-.hero.tod-night::after { -webkit-mask-image: linear-gradient(90deg, #000 0, #000 46%, transparent 66%), linear-gradient(180deg, #000 72%, transparent 100%); mask-image: linear-gradient(90deg, #000 0, #000 46%, transparent 66%), linear-gradient(180deg, #000 72%, transparent 100%); -webkit-mask-composite: source-in; mask-composite: intersect; }
+.tod-dusk .hero::before { background: linear-gradient(180deg, #f3b98c 0%, #f7d6b4 40%, #f1ead8 64%, rgba(242, 245, 239, 0) 100%); }
+.tod-night .hero::before { background: linear-gradient(180deg, #08111f 0%, #0f1d31 55%, #1b2a33 80%, rgba(242, 245, 239, 0) 100%); }
+.tod-night .hero::after { background: linear-gradient(90deg, rgba(8, 16, 28, .95) 0%, rgba(8, 16, 28, .9) 34%, rgba(8, 16, 28, .74) 46%, rgba(8, 16, 28, .32) 57%, rgba(8, 16, 28, 0) 68%); }
+.tod-night .hero .mega { color: #fff; }
+.tod-night .hero .mega em { color: var(--lime); }
+.tod-night .hero .kicker { color: var(--lime); }
+.tod-night .hero .hero-l .lede { color: #e2eae4; text-shadow: 0 0 14px rgba(8, 16, 28, .95), 0 0 3px rgba(8, 16, 28, .9); }
+.tod-night .hero .hero-l .dl-label, .tod-night .hero .hero-l .fine { color: #b8c6bd; text-shadow: none; }
+.tod-night .hero .sb-cap { background: rgba(8, 16, 28, .8); color: #e2eae4; }
+@media (max-width: 900px) { .tod-night .hero::after { background: linear-gradient(180deg, rgba(8, 16, 28, .2) 0%, rgba(8, 16, 28, .9) 10%, rgba(8, 16, 28, .9) 58%, rgba(8, 16, 28, 0) 70%); } }
+.tod-night .hero::after { -webkit-mask-image: linear-gradient(90deg, #000 0, #000 46%, transparent 66%), linear-gradient(180deg, #000 72%, transparent 100%); mask-image: linear-gradient(90deg, #000 0, #000 46%, transparent 66%), linear-gradient(180deg, #000 72%, transparent 100%); -webkit-mask-composite: source-in; mask-composite: intersect; }
 .tod-night .sports .sp:not(.on) { background: rgba(255, 255, 255, .94); color: var(--ink); }
 tr.hl > * { animation: rowhl 2.6s ease-out; }
 @keyframes rowhl { 0%, 30% { background: rgba(200, 245, 60, .55); } 100% { background: transparent; } }
@@ -536,3 +536,42 @@ tr.hl > * { animation: rowhl 2.6s ease-out; }
 .preview-cta b { font: 900 semi-expanded 1.25rem var(--disp); text-transform: uppercase; } .preview-cta b em { color: var(--lime); font-style: italic; }
 .preview-cta span { background: var(--lime); color: var(--ink); border-radius: 999px; padding: 8px 16px; font: 800 .8rem var(--disp); white-space: nowrap; }
 @media (max-width: 900px) { .pl-head { grid-template-columns: 90px 1fr; gap: 16px; } .shirt { width: 90px; height: 90px; } .ptiles { grid-template-columns: repeat(2, 1fr); } .fx-strip { grid-template-columns: repeat(3, 1fr); } }
+
+/* still image of the scene shows instantly, then the live 3D fades in over it */
+.poster { position: absolute; top: 0; left: 50%; width: 100vw; height: 100%; transform: translateX(-50%); z-index: -2; pointer-events: none; background: center right / cover no-repeat; transition: opacity 1.4s; }
+#stage.live + .poster { opacity: 0; }
+.hero[data-scene="football"] .poster { background-image: url(/static/posters/football-day.webp); }
+.tod-night .hero[data-scene="football"] .poster { background-image: url(/static/posters/football-night.webp); }
+.hero[data-scene="rugby"] .poster { background-image: url(/static/posters/rugby-day.webp); }
+.tod-night .hero[data-scene="rugby"] .poster { background-image: url(/static/posters/rugby-night.webp); }
+.hero[data-scene="f1"] .poster { background-image: url(/static/posters/f1-day.webp); }
+.tod-night .hero[data-scene="f1"] .poster { background-image: url(/static/posters/f1-night.webp); }
+@media (max-width: 900px) {
+  .hero[data-scene="football"] .poster { background-image: url(/static/posters/football-day-m.webp); }
+  .tod-night .hero[data-scene="football"] .poster { background-image: url(/static/posters/football-night-m.webp); }
+  .hero[data-scene="rugby"] .poster { background-image: url(/static/posters/rugby-day-m.webp); }
+  .tod-night .hero[data-scene="rugby"] .poster { background-image: url(/static/posters/rugby-night-m.webp); }
+  .hero[data-scene="f1"] .poster { background-image: url(/static/posters/f1-day-m.webp); }
+  .tod-night .hero[data-scene="f1"] .poster { background-image: url(/static/posters/f1-night-m.webp); }
+}
+
+/* moving between pages: the old page pushes in and blurs, the new one settles (Chrome, Edge, Safari 18+) */
+@view-transition { navigation: auto; }
+::view-transition-old(root) { animation: vt-out .42s cubic-bezier(.6, 0, .3, 1) both; }
+::view-transition-new(root) { animation: vt-in .5s cubic-bezier(.2, .7, .2, 1) both; }
+@keyframes vt-out { to { opacity: 0; transform: scale(1.06); filter: blur(10px); } }
+@keyframes vt-in { from { opacity: 0; transform: scale(.97); filter: blur(6px); } }
+header.top { view-transition-name: topbar; }
+@media (prefers-reduced-motion: reduce) { @view-transition { navigation: none; } }
+
+/* clip mode: a vertical social video of a page's 3D scene (tools/clip.py records it) */
+html.clip, html.clip body { overflow: hidden; background: linear-gradient(180deg, #e3f5d2, #f4f7ef 55%, #fff1e6); }
+html.clip body > *:not(main):not(.clipov), html.clip main > *:not(.vhead), html.clip .vhead-l, html.clip .vtip, html.clip .glegend { display: none !important; }
+html.clip main { padding: 0; margin: 0; max-width: none; }
+html.clip .vhead { position: fixed; inset: 0; margin: 0; padding: 0; min-height: 0; }
+html.clip .vhead::before, html.clip .vhead::after { display: none; }
+html.clip #vis { left: 0; transform: none; width: 100vw; height: 100vh; opacity: 1; transition: none; -webkit-mask-image: none; mask-image: none; }
+.clipov { position: fixed; left: 0; right: 0; top: 0; bottom: 0; pointer-events: none; z-index: 5; text-align: center; }
+.clipov p { margin: 7vh 0 0; font: 800 semi-expanded 3.4vw var(--disp); letter-spacing: .14em; text-transform: uppercase; color: var(--green-d); }
+.clipov h2 { margin: 1vh 6vw 0; font: 900 semi-expanded 8.6vw/.95 var(--disp); text-transform: uppercase; letter-spacing: -.02em; color: var(--ink); }
+.clipov span { position: absolute; left: 50%; bottom: 6vh; transform: translateX(-50%); background: var(--ink); color: var(--lime); border-radius: 999px; padding: 1.6vh 5vw; font: 800 3.6vw var(--disp); white-space: nowrap; }

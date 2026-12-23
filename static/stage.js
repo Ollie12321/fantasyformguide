@@ -7,7 +7,7 @@ async function init() {
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const small = innerWidth <= 900;
   const SCENE = canvas.dataset.scene || 'football';
-  const cards = JSON.parse(canvas.dataset.cards || '[]');
+  const cards = new URLSearchParams(location.search).has('nocards') ? [] : JSON.parse(canvas.dataset.cards || '[]');
   const MATCH = JSON.parse(canvas.dataset.match || 'null');
   const Q = new URLSearchParams(location.search), DBG = Q.has('debug');
   try { await Promise.all([document.fonts.load('900 100px "Archivo"'), document.fonts.load('italic 900 100px "Archivo"'), document.fonts.load('800 100px "Archivo"')]); } catch (e) {}
@@ -48,8 +48,7 @@ async function init() {
   const hr = Math.floor(Date.now() / 36e5), wxRoll = ((hr * 2654435761) >>> 0) % 100;
   const rain = Q.get('wx') ? Q.get('wx') === 'rain' : wxRoll < 20;
   uNight.value = lightsOn ? 1 : 0;
-  canvas.parentElement.classList.add('tod-' + (night ? 'night' : dusk ? 'dusk' : 'day'));
-  document.body.classList.add('tod-' + (night ? 'night' : dusk ? 'dusk' : 'day'));
+  const H0 = document.documentElement; H0.classList.remove('tod-day', 'tod-dusk', 'tod-night'); H0.classList.add('tod-' + (night ? 'night' : dusk ? 'dusk' : 'day'));
   if (rain) canvas.parentElement.classList.add('wx-rain');
 
   // ---------- sky (three.js Sky: physically based atmosphere) + image-based light from it
