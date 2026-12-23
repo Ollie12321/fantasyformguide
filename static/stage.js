@@ -3,7 +3,7 @@ const canvas = document.getElementById('stage');
 if (canvas) init().catch((e) => { console.warn('stage', e); canvas.remove(); });
 
 async function init() {
-  const THREE = await import('three');
+  const THREE = await import('https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js');
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const small = innerWidth <= 900;
   const SCENE = canvas.dataset.scene || 'football';
@@ -181,42 +181,8 @@ async function init() {
   // ======================================================== PLAYERS
   // Movement comes from Yuka (game AI library): every player is a Yuka Vehicle with
   // arrive, pursuit and separation steering. The figures are jointed models posed from that velocity.
-  // Characters: Kenney "Mini Characters" (CC0), loaded with three.js GLTFLoader and cloned with SkeletonUtils.
-  let YUKA = null, CHAR = null;
-  if (SCENE !== 'f1') {
-    const [y, c] = await Promise.allSettled([
-      import('https://cdn.jsdelivr.net/npm/yuka@0.7.8/build/yuka.module.js'),
-      (async () => {
-        const [{ GLTFLoader }, SU] = await Promise.all([import('three/addons/loaders/GLTFLoader.js'), import('three/addons/utils/SkeletonUtils.js')]);
-        const ld = new GLTFLoader(), names = ['a', 'b', 'd', 'e', 'f'];
-        const [an, ...ms] = await Promise.all(['anim', ...names.map((n) => 'male-' + n)].map((n) => ld.loadAsync('/static/models/' + n + '.glb')));
-        return { clips: Object.fromEntries(an.animations.map((k) => [k.name, k])), models: ms.map((g) => g.scene), clone: SU.clone };
-      })(),
-    ]);
-    if (y.status === 'fulfilled') YUKA = y.value; else console.warn('yuka', y.reason);
-    if (c.status === 'fulfilled') CHAR = c.value; else console.warn('models', c.reason);
-  }
-  // team kit on a character: clothing pixels are recoloured by height on the body (shirt / shorts / socks / boots), skin is kept
-  const kitMats = {};
-  const kitMat = (base, kit) => {
-    const key = kit.shirt + kit.shorts + kit.socks;
-    if (kitMats[key]) return kitMats[key];
-    const m = base.clone(), u = { uShirt: { value: new THREE.Color(kit.shirt) }, uShorts: { value: new THREE.Color(kit.shorts) }, uSocks: { value: new THREE.Color(kit.socks) }, uBoot: { value: new THREE.Color('#1b1f22') } };
-    m.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, u);
-      sh.vertexShader = 'varying float vKY;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vKY = position.y;');
-      sh.fragmentShader = 'varying float vKY;\nuniform vec3 uShirt, uShorts, uSocks, uBoot;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
-        bool skin = vMapUv.x < 0.5 && vMapUv.y > 0.5 && vMapUv.y < 0.75;
-        if (!skin) {
-          vec3 k = vKY > 0.168 ? uShirt : (vKY > 0.105 ? uShorts : (vKY > 0.032 ? uSocks : uBoot));
-          float l = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-          diffuseColor.rgb = k * (0.86 + 0.28 * smoothstep(0.0, 0.6, l));
-        }`);
-    };
-    m.customProgramCacheKey = () => 'kit' + key;
-    return (kitMats[key] = m);
-  };
-  const CS = 2.35;
+  let YUKA = null;
+  if (SCENE !== 'f1') { try { YUKA = await import('https://cdn.jsdelivr.net/npm/yuka@0.7.8/build/yuka.module.js'); } catch (e) { console.warn('yuka', e); } }
   // live scorebug in the corner of the hero
   const SB = { names: SCENE === 'rugby' ? ['GRN', 'NVY'] : ['GRN', 'ORA'], cols: SCENE === 'rugby' ? ['#0fa356', '#1d3557'] : ['#0fa356', '#ff5a1f'], s: [0, 0], len: SCENE === 'rugby' ? 80 : 90, min: -1, el: null };
   if (YUKA && SCENE !== 'f1') {
@@ -255,26 +221,15 @@ async function init() {
   const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
   function player(kit, x, z, team) {
     const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
-    let mixer = null, acts = null, arms = [], legs = [];
-    if (CHAR) {
-      const m = CHAR.clone(CHAR.models[(rnd() * CHAR.models.length) | 0]);
-      m.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; if (/body/.test(o.name)) o.material = kitMat(o.material, kit); } });
-      m.scale.setScalar(CS); body.add(m); scene.add(root);
-      mixer = new THREE.AnimationMixer(m); acts = {};
-      for (const [n, c] of Object.entries(CHAR.clips)) { const a = mixer.clipAction(c); if (/kick|interact|pick-up/.test(n)) { a.setLoop(THREE.LoopOnce); a.clampWhenFinished = true; } acts[n] = a; }
-      acts.idle.play(); acts.idle.time = rnd() * 2;
-    } else {
     const add = (geo, c, par, sh) => { const m = new THREE.Mesh(geo, mc(c)); m.castShadow = sh === 2 || (!!sh && !small); par.add(m); return m; };
     add(PG.torso, kit.shirt, body, 2).position.y = 1.14;
     add(PG.pelvis, kit.shorts, body).position.y = .86;
     add(PG.head, kit.skin, body, 1).position.y = 1.62;
     add(PG.hair, kit.hair, body).position.set(0, 1.635, -.012);
     const limb = (px, py) => { const g = new THREE.Group(); g.position.set(px, py, 0); body.add(g); return g; };
-    const arms0 = [-.32, .32].map((px) => { const g = limb(px, 1.4); add(PG.sleeve, kit.shirt, g); add(PG.fore, kit.skin, g); return g; });
-    const legs0 = [-.12, .12].map((px) => { const g = limb(px, .84); add(PG.thigh, kit.shorts, g, 1); add(PG.shin, kit.socks, g, 1); add(PG.boot, '#15191a', g); return g; });
-    arms.push(...arms0); legs.push(...legs0);
+    const arms = [-.32, .32].map((px) => { const g = limb(px, 1.4); add(PG.sleeve, kit.shirt, g); add(PG.fore, kit.skin, g); return g; });
+    const legs = [-.12, .12].map((px) => { const g = limb(px, .84); add(PG.thigh, kit.shorts, g, 1); add(PG.shin, kit.socks, g, 1); add(PG.boot, '#15191a', g); return g; });
     root.scale.setScalar(PS); scene.add(root);
-    }
     const v = new YUKA.Vehicle();
     v.position.set(x, 0, z); v.maxSpeed = 4.3; v.maxForce = 26; v.updateOrientation = false; v.boundingRadius = .45;
     v.updateNeighborhood = true; v.neighborhoodRadius = 1.5;
@@ -283,7 +238,7 @@ async function init() {
     const pursue = new YUKA.PursuitBehavior(null, .45); pursue.active = false;
     v.steering.add(arrive); v.steering.add(sep); v.steering.add(pursue);
     em.add(v);
-    return { root, body, arms, legs, mixer, acts, cur: 'idle', v, arrive, pursue, sep, team, yaw: team ? -Math.PI / 2 : Math.PI / 2, ph: rnd() * 6,
+    return { root, body, arms, legs, v, arrive, pursue, sep, team, yaw: team ? -Math.PI / 2 : Math.PI / 2, ph: rnd() * 6,
       down: 0, downT: 0, upAt: 0, stun: 0, kick: -9, throwT: -9, hold: 0, next: 0, dive: 0, diveS: 0, cheer: false, bind: 0,
       broke: 0, passAt: 0, spot: null, force: false, base: 4.3 };
   }
@@ -296,7 +251,6 @@ async function init() {
       let dy = want - p.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); p.yaw += dy * Math.min(1, dt * 9);
     }
     p.ph += dt * (2 + sp * 2.3);
-    if (p.mixer) { poseModel(p, dt, sp, now); return; }
     const amp = p.down > .05 ? 0 : Math.min(1, sp / 3.6) * .9, s = Math.sin(p.ph);
     p.legs[0].rotation.x = s * amp; p.legs[1].rotation.x = -s * amp;
     p.arms[0].rotation.x = -s * amp * .8; p.arms[1].rotation.x = s * amp * .8;
@@ -316,32 +270,6 @@ async function init() {
     p.body.position.y = p.down * .16;
     p.body.rotation.z += ((p.dive > now ? p.diveS : 0) - p.body.rotation.z) * Math.min(1, dt * 12);
     y += Math.abs(p.body.rotation.z) * .2;
-    p.root.position.set(P(p).x, y, P(p).z); p.root.rotation.y = p.yaw;
-  }
-
-  function play(p, n, fade = .2) {
-    if (p.cur === n) return;
-    const a = p.acts[n], b = p.acts[p.cur];
-    a.reset(); a.enabled = true; a.setEffectiveWeight(1); a.play();
-    if (b) a.crossFadeFrom(b, fade, false);
-    p.cur = n;
-  }
-  function poseModel(p, dt, sp, now) {
-    const k = now - p.kick, th = now - p.throwT;
-    let n = sp < .3 ? 'idle' : sp < 2.7 ? 'walk' : 'sprint';
-    if (p.cheer) n = p.i % 3 ? 'jump' : 'emote-yes';
-    if (p.bind > .5) n = 'crouch';
-    if (k >= 0 && k < .45) n = 'attack-kick-right';
-    else if (th >= 0 && th < .4) n = 'interact-right';
-    play(p, n, n === 'attack-kick-right' || n === 'interact-right' ? .08 : .22);
-    const a = p.acts[p.cur];
-    a.timeScale = p.cur === 'walk' ? Math.max(.6, Math.min(1.7, sp / 1.5)) : p.cur === 'sprint' ? Math.max(.85, Math.min(1.5, sp / 4.4)) : p.cur === 'attack-kick-right' ? 1.6 : 1;
-    p.mixer.update(dt);
-    p.down += (p.downT - p.down) * Math.min(1, dt * 7);
-    p.body.rotation.x = p.down * Math.PI / 2 * .96;
-    p.body.position.y = p.down * .28;
-    p.body.rotation.z += ((p.dive > now ? p.diveS : 0) - p.body.rotation.z) * Math.min(1, dt * 12);
-    const y = Math.abs(p.body.rotation.z) * .25;
     p.root.position.set(P(p).x, y, P(p).z); p.root.rotation.y = p.yaw;
   }
 
