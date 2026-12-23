@@ -79,11 +79,11 @@ nav { display: flex; gap: 2px; }
 nav a { color: var(--ink-2); text-decoration: none; font: 600 .9rem var(--body); padding: .5rem .75rem; border-radius: 999px; transition: background .2s, color .2s; }
 nav a:hover { background: rgba(11, 26, 18, .05); color: var(--ink); }
 nav a[aria-current="page"] { background: var(--ink); color: #fff; }
-nav a[href="/captain-clash/"]:not([aria-current]), nav a[href="/guess/"]:not([aria-current]) { color: var(--orange-d); }
+nav a[href="/captain-clash/"]:not([aria-current]), nav a[href="/guess/"]:not([aria-current]), nav a[href="/penalties/"]:not([aria-current]) { color: var(--orange-d); }
 .burger { display: none; background: none; border: 0; cursor: pointer; padding: 8px; }
 .burger span { display: block; width: 22px; height: 2.5px; border-radius: 2px; background: var(--ink); margin: 5px 0; }
 .burger em { position: absolute; left: -9999px; }
-@media (max-width: 1260px) {
+@media (max-width: 1360px) {
   .burger { display: block; }
   nav { display: none; position: absolute; top: 64px; left: 12px; right: 12px; flex-direction: column; background: rgba(255, 255, 255, .95); backdrop-filter: blur(18px); border: 1px solid var(--line); border-radius: 20px; padding: 10px; box-shadow: var(--sh-up); }
   nav.open { display: flex; }
@@ -659,7 +659,7 @@ nav a { white-space: nowrap; }
 .hsnd.off { background: rgba(255, 255, 255, .8); color: var(--muted); }
 .hsnd.off .w { display: none; } .hsnd.off .x { display: inline; }
 .hsnd + .xp-pill { margin-left: .4rem; }
-@media (max-width: 1260px) { .xp-pill { margin-left: auto; } .hsnd { margin-left: auto; } .hsnd + .xp-pill { margin-left: .4rem; } }
+@media (max-width: 1360px) { .xp-pill { margin-left: auto; } .hsnd { margin-left: auto; } .hsnd + .xp-pill { margin-left: .4rem; } }
 .xp-t { display: none; }
 @media (max-width: 900px) { .xp-t { display: none; } .xp-pill { margin-left: auto; } .xp-pill { padding: .22rem .5rem .22rem .22rem; gap: .3rem; } }
 @media (prefers-reduced-motion: reduce) { .xp-pill.bump { animation: none; } .xp-toast { transition: none; } }
@@ -891,3 +891,14 @@ nav a { white-space: nowrap; }
   .xp-pill .xp-flame { display: none; }
 }
 @media (max-width: 380px) { .logo-mark { display: none; } }
+
+/* home: penalty shootout band */
+.pk-band { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: space-between; gap: 24px; margin: -18px 0 44px; padding: 30px 36px; border-radius: 30px; color: var(--ink);
+  background: linear-gradient(120deg, #d9fb6a 0%, var(--lime) 40%, #7fe08a 100%); box-shadow: 0 26px 50px -26px rgba(15, 163, 86, .7); }
+.pk-band::after { content: ""; position: absolute; right: 190px; top: -40px; width: 150px; height: 150px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #fff 0 30%, #e9efe9 31% 60%, transparent 61%); opacity: .55; pointer-events: none; }
+.pk-band > * { position: relative; z-index: 1; }
+.pk-band h2 { font-size: clamp(1.9rem, 3.8vw, 2.8rem); }
+.pk-band p { margin: .5rem 0 0; max-width: 34rem; font-weight: 500; }
+.pk-band .kicker { color: var(--ink); }
+.pk-band .btn.hot { flex: none; background: var(--ink); color: #fff; }
+@media (max-width: 700px) { .pk-band { flex-direction: column; align-items: flex-start; padding: 26px; } .pk-band::after { right: -30px; } }

@@ -274,6 +274,7 @@ NAV = [
     ("/", "This week"),
     ("/captain-clash/", "Captain Clash"),
     ("/guess/", "Guess the Player"),
+    ("/penalties/", "Penalties"),
     ("/captains/", "Captains"),
     ("/players/", "Projections"),
     ("/squad-builder/", "Squad Builder"),
@@ -832,6 +833,11 @@ def build(cache=False):
   <div class="vs-stack">{clash_teaser}</div>
 </section>
 
+<section class="pk-band rv">
+  <div><p class="kicker">Game · 30 seconds</p><h2>Penalty shootout</h2><p>Five kicks against a diving keeper. Score all five for the Clinical badge, then send your score to your mates.</p></div>
+  <a class="btn hot" href="/penalties/">Take a penalty</a>
+</section>
+
 <h2 class="sec">Best by position</h2>
 <section class="quad rv">{''.join(f'<div class="panel tilt"><div class="panel-h"><h3>{POS_LONG[k]}</h3></div>{board(v)}</div>' for k, v in by_pos.items())}</section>
 
@@ -1087,15 +1093,24 @@ def build(cache=False):
 <li><a href="https://www.begambleaware.org" rel="nofollow noopener" target="_blank">BeGambleAware.org</a></li>
 <li><a href="https://www.gamstop.co.uk" rel="nofollow noopener" target="_blank">GamStop</a> (free self-exclusion)</li>
 <li><a href="https://www.gamcare.org.uk" rel="nofollow noopener" target="_blank">GamCare</a></li></ul></div></section>"""))
-    write("/404.html", page("/404.html", f"Offside | {SITE_NAME}", "Page not found.",
-                            page_head("404", "Offside.", 'That page has moved or never existed. While you are here, take five penalties. Or head <a href="/">back to this week\'s picks</a>.') + '''
-<section class="pk game-box" data-game="penalty">
+    PK_GAME = '''<section class="pk game-box" data-game="penalty">
  <div class="pk-stage"><canvas aria-label="Penalty shootout"></canvas>
   <div class="ck-hud"><span class="pk-dots ck-dots"><i></i><i></i><i></i><i></i><i></i></span><span class="pk-tip">Aim with your mouse or finger, tap to shoot</span></div>
   <div class="pk-msg"></div>
  </div>
  <div class="pk-foot ck-foot"><button class="btn hot pk-again" hidden>Go again</button><button class="chip pk-share" data-share-img="penalty" hidden>Share my score</button><a class="btn ghost" href="/">This week's picks</a></div>
-</section>'''))
+</section>'''
+    write("/penalties/", page("/penalties/", f"Penalty Shootout: Free 3D Football Game | {SITE_NAME}",
+                              "Take five penalties against a diving keeper in this free 3D football game. Beat your best, earn the Clinical badge and share your score. No sign-up.",
+                              page_head("Free game · beat your best", "Penalty <em>shootout</em>", "Five kicks. One keeper. Aim with your mouse or finger and tap to shoot. Score all five for the Clinical badge.")
+                              + PK_GAME + '''
+<section class="panel howto"><h2>How to score</h2><ul>
+<li>Move your mouse or finger to aim. The lower and closer to a post, the harder it is to save.</li>
+<li>Tap or click to shoot. The keeper guesses a side, so keep him guessing.</li>
+<li>Every goal earns form points. Five from five unlocks the Clinical badge.</li></ul>
+<p class="muted">Just for fun: no entry fee, no prizes, no sign-up.</p></section>''', "game"))
+    write("/404.html", page("/404.html", f"Offside | {SITE_NAME}", "Page not found.",
+                            page_head("404", "Offside.", 'That page has moved or never existed. While you are here, take five penalties. Or head <a href="/">back to this week\'s picks</a>.') + PK_GAME))
 
     # ---- search content: a page per player and a written gameweek preview
     build_player_pages(write, page, players, pool, teams, future_gws, team_fx, gw, stamp)

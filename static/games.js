@@ -497,7 +497,7 @@ async function penalty(el) {
   pitch.rotation.x = -Math.PI / 2; pitch.position.z = 20; pitch.receiveShadow = true; scene.add(pitch);
   const back = new THREE.Mesh(new THREE.PlaneGeometry(56, 28), new THREE.MeshBasicMaterial({ map: standTex('#2d6690', '#2a5f86', 'FANTASY FORM GUIDE'), fog: false }));
   back.position.set(0, 7.4, -16); scene.add(back);
-  const board = adBoard(40, ['FANTASY FORM GUIDE', 'PENALTY SHOOTOUT', '404 · OFFSIDE']); board.position.set(0, .45, -5.2); scene.add(board);
+  const board = adBoard(40, ['FANTASY FORM GUIDE', 'PENALTY SHOOTOUT', location.pathname === '/penalties/' ? 'FIVE FROM FIVE?' : '404 · OFFSIDE']); board.position.set(0, .45, -5.2); scene.add(board);
   // goal frame and net
   const GW = 3.66, GH = 2.44, PR = .06, white = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: .3 });
   const post = (x) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(PR, PR, GH, 16), white); m.position.set(x, GH / 2, 0); m.castShadow = true; scene.add(m); };
@@ -583,7 +583,9 @@ async function penalty(el) {
   function next() {
     if (shots.length >= 5) {
       const n = shots.filter(Boolean).length; st = 'over';
-      msg.className = 'pk-msg ' + (n >= 4 ? 'good' : ''); msg.textContent = `${n} out of 5. ` + (n === 5 ? 'Perfect. Ice cold.' : n >= 4 ? 'Shootout winner.' : n >= 3 ? 'Not bad at all.' : 'The keeper had your number.');
+      const prev = +(localStorage.getItem('ffg_pk_best') || 0), pb = n > prev; if (pb) localStorage.setItem('ffg_pk_best', n);
+      msg.className = 'pk-msg ' + (n >= 4 ? 'good' : ''); msg.textContent = `${n} out of 5. ` + (n === 5 ? 'Perfect. Ice cold.' : n >= 4 ? 'Shootout winner.' : n >= 3 ? 'Not bad at all.' : 'The keeper had your number.') + (pb && prev ? ' New best!' : prev && !pb ? ` Your best: ${Math.max(prev, n)}/5.` : '');
+      if (pb && prev) game({ pts: 10, why: 'New best' });
       again.hidden = false; shareB.hidden = false; if (n === 5) { FX().celebrate && FX().celebrate(); game({ pts: 25, why: 'Five from five', badge: 'clinical' }); }
       return;
     }
@@ -599,9 +601,9 @@ async function penalty(el) {
     const sh = SH(); if (!sh) return; const n = shots.filter(Boolean).length;
     const c = sh.drawCard({ kicker: 'Penalty shootout', title: n === 5 ? 'Ice cold' : n >= 4 ? 'Winner' : 'Shootout', score: `${n}/5`, url: 'fantasyformguide.com', draw: (g, F, Wd) => {
       shots.forEach((s, i) => { const x = Wd / 2 + (i - 2) * 170; g.fillStyle = s ? '#0fa356' : '#ff5a1f'; g.beginPath(); g.arc(x, 680, 62, 0, 7); g.fill(); g.fillStyle = '#fff'; g.font = F(900, 64); g.textAlign = 'center'; g.fillText(s ? '✓' : '✕', x, 702); });
-      g.fillStyle = '#0b1a12'; g.font = F(800, 44); g.fillText('Found a missing page, took five penalties', Wd / 2, 880); g.textAlign = 'left';
+      g.fillStyle = '#0b1a12'; g.font = F(800, 44); g.fillText(location.pathname === '/penalties/' ? 'Can you beat it?' : 'Found a missing page, took five penalties', Wd / 2, 880); g.textAlign = 'left';
     } });
-    sh.shareImage(c, `I scored ${n}/5 in the Fantasy Form Guide penalty shootout. Your go: https://fantasyformguide.com/404.html`, 'ffg-penalties.png');
+    sh.shareImage(c, `I scored ${n}/5 in the Fantasy Form Guide penalty shootout. Your go: https://fantasyformguide.com/penalties/`, 'ffg-penalties.png');
   });
   msg.textContent = 'Penalty 1 of 5. Pick your spot.';
   const ease = (x) => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
