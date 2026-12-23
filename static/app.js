@@ -86,6 +86,30 @@
     boards.forEach(function (b) { io.observe(b); });
   } else boards.forEach(function (b) { b.classList.add('lit'); });
 
+  /* ---------- sections rise into place ---------- */
+  var rvs = $$('.rv');
+  if ('IntersectionObserver' in window && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    var ro = new IntersectionObserver(function (es) { es.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add('in'); ro.unobserve(e.target); } }); }, { threshold: .12, rootMargin: '0px 0px -40px 0px' });
+    rvs.forEach(function (r) { ro.observe(r); });
+  } else rvs.forEach(function (r) { r.classList.add('in'); });
+
+  /* ---------- panels and cards tilt towards the pointer ---------- */
+  if (matchMedia('(hover: hover) and (pointer: fine)').matches && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    var tiltOn = function (el, max) {
+      el.addEventListener('pointermove', function (e) {
+        var r = el.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+        el.style.setProperty('--ry', ((x - .5) * max).toFixed(2) + 'deg');
+        el.style.setProperty('--rx', ((.5 - y) * max).toFixed(2) + 'deg');
+        el.style.setProperty('--gx', (x * 100).toFixed(1) + '%');
+        el.style.setProperty('--gy', (y * 100).toFixed(1) + '%');
+        el.classList.add('on');
+      });
+      el.addEventListener('pointerleave', function () { el.classList.remove('on'); el.style.removeProperty('--rx'); el.style.removeProperty('--ry'); });
+    };
+    $$('.tilt').forEach(function (el) { tiltOn(el, 5); });
+    $$('.wc').forEach(function (el) { tiltOn(el, 22); });
+  }
+
   /* ---------- wildcard flip cards ---------- */
   $$('.wc').forEach(function (c) {
     var go = function () { var was = c.classList.contains('flipped'); c.classList.toggle('flipped'); if (!was) { burstAt(c, 26); track('wildcard_flip'); } };

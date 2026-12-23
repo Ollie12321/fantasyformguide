@@ -23,6 +23,8 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(ROOT, "site")
 DATA = os.path.join(ROOT, "data")
 STATE = os.path.join(ROOT, "state", "clashes.json")
+import hashlib as _h, pathlib as _p
+ASSET_V = _h.md5(b''.join((_p.Path(__file__).parent / 'static' / f).read_bytes() for f in ('style.css', 'app.js', 'stage.js'))).hexdigest()[:8]
 SITE_URL = "https://fantasyformguide.com"
 SITE_NAME = "Fantasy Form Guide"
 CONTACT_EMAIL = "hello@fantasyformguide.com"
@@ -228,11 +230,11 @@ gtag('js',new Date());gtag('config','{GA_ID}');
 <meta property="og:url" content="{canonical}">
 <meta property="og:site_name" content="{SITE_NAME}">
 <meta property="og:type" content="website">
-<meta name="theme-color" content="#07100c">
+<meta name="theme-color" content="#f4f7ef">
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;900&family=Doto:wght@700;900&family=Schibsted+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/style.css?v={ASSET_V}">
 {gsc}
 {ga}
 </head>
@@ -265,7 +267,8 @@ gtag('js',new Date());gtag('config','{GA_ID}');
   <div><button data-consent="no" class="chip">No thanks</button><button data-consent="yes" class="chip on">Accept</button></div>
 </div>
 <canvas id="fx" aria-hidden="true"></canvas>
-<script src="/static/app.js" defer></script>
+<script src="/static/app.js?v={ASSET_V}" defer></script>
+<script type="module" src="/static/stage.js?v={ASSET_V}"></script>
 </body>
 </html>
 """
@@ -405,8 +408,10 @@ def build(cache=False):
         f'<div class="vs-mini"><b>{esc(pr["a"]["name"])}</b><i>vs</i><b>{esc(pr["b"]["name"])}</b></div>' for pr in cur["pairs"]
     )
 
+    stage_data = json.dumps([{"n": p["name"], "t": p["team"], "p": p["pos"], "v": round(p["proj"], 1), "f": p["fx"]} for p in pool[:3]])
     body = f"""
 <section class="hero">
+  <canvas id="stage" data-cards='{esc(stage_data)}' aria-hidden="true"></canvas>
   <div class="hero-l">
     <p class="kicker">FPL · Gameweek {gw}</p>
     <h1 class="mega">Gameweek {gw}<br><em>form guide</em></h1>
@@ -415,47 +420,54 @@ def build(cache=False):
     {flip_clock(nxt['deadline_time'])}
     <div class="cta-row"><a class="btn hot" href="/captain-clash/">Play Captain Clash</a><a class="btn ghost" href="/guess/">Today's player puzzle</a></div>
   </div>
-  <div class="hero-r panel">
+</section>
+
+<section class="split rv">
+  <div class="panel tilt">
     <div class="panel-h"><h2>Captain board</h2><a href="/captains/">Top 25 →</a></div>
     {board(pool[:6], cls="big")}
     <span class="stamp">Updated {esc(stamp)}</span>
   </div>
+  <div class="panel tilt">
+    <div class="panel-h"><h2>Kindest fixture runs</h2><a href="/fixtures/">Planner →</a></div>
+    <ol class="runs">{run_rows}</ol>
+    <p class="muted">Expected goal difference over the next six gameweeks.</p>
+  </div>
 </section>
 
-<section class="band">
+<section class="band rv">
   <div class="band-h"><h2>Wildcards</h2><p>Big projections, tiny ownership. Tap a card to flip it.</p></div>
   <div class="wc-row">{wild_cards(diffs)}</div>
 </section>
 
-<section class="split">
-  <div class="panel">
+<section class="split rv">
+  <div class="panel tilt">
     <div class="panel-h"><h2><span class="dot hot"></span>On fire</h2></div>
     <div class="tiles">{form_tiles(hot, 'hot')}</div>
   </div>
-  <div class="panel">
+  <div class="panel tilt">
     <div class="panel-h"><h2><span class="dot cold"></span>Gone cold</h2></div>
     <div class="tiles">{form_tiles(cold, 'cold')}</div>
   </div>
 </section>
 
-<section class="clash-band">
+<section class="clash-band rv">
   <div><p class="kicker">Game · free</p><h2>Captain Clash</h2><p>Three head-to-heads for Gameweek {gw}. Call who outscores who, keep your streak alive, share your card.</p>
   <a class="btn hot" href="/captain-clash/">Make your calls</a></div>
   <div class="vs-stack">{clash_teaser}</div>
 </section>
 
 <h2 class="sec">Best by position</h2>
-<section class="quad">{''.join(f'<div class="panel"><div class="panel-h"><h3>{POS_LONG[k]}</h3></div>{board(v)}</div>' for k, v in by_pos.items())}</section>
+<section class="quad rv">{''.join(f'<div class="panel tilt"><div class="panel-h"><h3>{POS_LONG[k]}</h3></div>{board(v)}</div>' for k, v in by_pos.items())}</section>
 
-<section class="split">
-  <div class="panel">
+<section class="split rv">
+  <div class="panel tilt">
     <div class="panel-h"><h2>Best value</h2><span class="muted">pts per £1m</span></div>
     {board(value, 'vpm', lambda v: f'{v:.2f}', '/£m')}
   </div>
-  <div class="panel">
-    <div class="panel-h"><h2>Kindest fixture runs</h2><a href="/fixtures/">Planner →</a></div>
-    <ol class="runs">{run_rows}</ol>
-    <p class="muted">Expected goal difference over the next six gameweeks.</p>
+  <div class="panel tilt">
+    <div class="panel-h"><h2>Differentials</h2><span class="muted">under 5% owned</span></div>
+    {board(diffs[:5])}
   </div>
 </section>
 """
