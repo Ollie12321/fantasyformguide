@@ -179,6 +179,9 @@ async function init() {
         cv.style.cursor = onBand(e) ? 'grab' : '';
       });
       cv.addEventListener('pointerdown', (e) => { if (!onBand(e)) return; drag = true; cv.setPointerCapture(e.pointerId); cv.style.cursor = 'grabbing'; ndc(e); if (ray.ray.intersectPlane(plane, hitP)) dragP.copy(hitP); capIdx = -1; setTag(''); e.preventDefault(); });
+      // phones: a finger on the armband drags it instead of scrolling the page; a cancelled touch drops it
+      cv.addEventListener('touchstart', (e) => { const t = e.touches[0]; if (t && onBand(t)) e.preventDefault(); }, { passive: false });
+      cv.addEventListener('pointercancel', () => { if (!drag) return; drag = false; cv.style.cursor = ''; hint.visible = capIdx < 0; });
       cv.addEventListener('pointerup', (e) => {
         if (!drag) return; drag = false; cv.style.cursor = '';
         const r = cv.getBoundingClientRect(); let best = -1, bd = 1e9;
@@ -633,7 +636,7 @@ async function init() {
       const b = beam(2.2, 10, '#fff4cc', .26); b.rotation.x = Math.PI; b.position.y = 5; scene.add(b);
       const fall = confetti(small ? 120 : 220, 9, 8, 5, .2);
       return {
-        cam: { wide: [[0, 3.2, 11.5], [0, 2.3, 0]], narrow: [[0, 4, 17], [0, 2.6, 0]] },
+        cam: { wide: [[0, 3.6, 13.6], [0, 2.95, 0]], narrow: [[0, 4.2, 17.5], [0, 2.8, 0]] },
         update(t, dt) {
           cup.rotation.y = t * .55;
           sparks.forEach((s) => { const u = s.userData, a = u.a + t * .3, k = Math.max(0, Math.sin(t * 2.2 + u.ph)); s.position.set(Math.cos(a) * u.r, u.y, Math.sin(a) * u.r); s.scale.setScalar(.15 + k * .45); s.material.opacity = k; });

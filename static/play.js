@@ -43,8 +43,21 @@
   // ---------- sounds (on by default; muting anywhere on the site turns them off everywhere)
   var AC = null, BUF = {}, snd = { on: localStorage.getItem('ffg_sound') !== '0' };
   var NAMES = ['ui_click', 'ui_pop', 'ui_coin', 'ui_levelup', 'ui_badge', 'ui_whoosh', 'kick', 'whistle'];
+  function sharedCtx() {
+    if (window.__ffgAC) return window.__ffgAC;
+    try { window.__ffgAC = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' }); } catch (e) { return null; }
+    return window.__ffgAC;
+  }
+  // phones only let audio start inside a tap: resume right there (never after an await), and keep doing so on
+  // later taps in case the first one did not count (a swipe, an iOS interruption, coming back from another app)
+  function unlock() {
+    var c = window.__ffgAC; if (!c || c.state === 'running' || !snd.on) return;
+    var r = c.resume(); if (r && r.catch) r.catch(function () {});
+    try { var b = c.createBuffer(1, 1, 22050), src = c.createBufferSource(); src.buffer = b; src.connect(c.destination); src.start(0); } catch (e) {}
+  }
+  ['touchend', 'pointerup', 'click', 'keydown'].forEach(function (ev) { addEventListener(ev, unlock, { capture: true, passive: true }); });
   function initAudio() {
-    if (AC) return; try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
+    if (AC) return; AC = sharedCtx(); if (!AC) return;
     NAMES.forEach(function (n) {
       fetch('/static/audio/' + n + '.mp3?v=1').then(function (r) { return r.arrayBuffer(); }).then(function (a) { return AC.decodeAudioData(a); }).then(function (b) { BUF[n] = b; }).catch(function () {});
     });
@@ -73,7 +86,7 @@
   function crowdStop() { if (!crowd) return; var c = crowd; crowd = null; crowdTries = 0; c.g.gain.cancelScheduledValues(AC.currentTime); c.g.gain.setTargetAtTime(0, AC.currentTime, .25); setTimeout(function () { try { c.s.stop(); } catch (e) {} }, 1500); }
   function swell(v, sec) { if (!crowd) return; var t = AC.currentTime, g = crowd.g.gain; g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(v, t + .3); g.linearRampToValueAtTime(BED, t + .3 + (sec || 1.5)); }
   ['pointerdown', 'keydown'].forEach(function (ev) { addEventListener(ev, function () { setTimeout(function () { crowdStart(); if (CROWD_OK || document.getElementById('stage')) loadSnd(['goal_roar', 'sigh']); }, 0); }, { once: true, passive: true }); });
-  document.addEventListener('visibilitychange', function () { if (!AC) return; var r = document.hidden ? AC.suspend() : AC.resume(); if (r && r.catch) r.catch(function () {}); });
+  document.addEventListener('visibilitychange', function () { var c = window.__ffgAC; if (!c) return; var r = document.hidden ? c.suspend() : (snd.on ? c.resume() : null); if (r && r.catch) r.catch(function () {}); });
   window.addEventListener('ffg:sound', function (e) { snd.on = !!e.detail; if (snd.on) S.ui = true; localStorage.setItem('ffg_sound', snd.on ? '1' : '0'); if (snd.on) { initAudio(); crowdStart(); } else crowdStop(); renderPanel(); syncHsnd(); });
   var acted = false; addEventListener('pointerdown', function () { acted = true; }, { once: true, capture: true }); addEventListener('keydown', function () { acted = true; }, { once: true, capture: true });
   var buzz = function (ms) { if (acted && navigator.vibrate) try { navigator.vibrate(ms); } catch (e) {} };
@@ -220,7 +233,7 @@
     award(20, 'Challenge: ' + c[1].toLowerCase());
     if (CHALLENGES.every(function (q) { return S.daily.done[q[0]]; })) setTimeout(function () { award(50, 'Hat-trick!'); badge('hattrick'); celebrate(); }, 900);
   }
-  window.FFGplay = { award: award, badge: badge, pop: pop, celebrate: celebrate, play: play, load: loadSnd };
+  window.FFGplay = { award: award, badge: badge, pop: pop, celebrate: celebrate, play: play, load: loadSnd, ctx: sharedCtx, unlock: unlock };
 
   // ---------- daily check-in and page visits
   if (S.daily.day !== today) S.daily = { day: today, done: {} };

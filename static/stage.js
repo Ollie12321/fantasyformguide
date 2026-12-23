@@ -1981,6 +1981,9 @@ async function init() {
   // ---------- sound (off until the visitor turns it on): real CC0 recordings (static/audio/CREDITS.txt),
   // played through three.js positional audio so the crowd surrounds a first-person camera and cars pass by
   function setupSound() {
+    // share the page's audio engine with the rest of the site, so one unlock covers both (phones are strict about this)
+    try { if (window.FFGplay && window.FFGplay.ctx) { const c = window.FFGplay.ctx(); if (c) THREE.AudioContext.setContext(c); } } catch (e) {}
+    const wake = () => { try { const c = THREE.AudioContext.getContext(); if (c.state !== 'running') { const r = c.resume(); if (r && r.catch) r.catch(() => {}); } } catch (e) {} };
     const btn = document.createElement('button'); btn.className = 'snd'; btn.type = 'button';
     btn.setAttribute('aria-pressed', 'false');
     btn.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path class="w" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="x" d="M16 9l5 6M21 9l-5 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Sound</span>';
@@ -1995,7 +1998,7 @@ async function init() {
       names.forEach((n, k) => { B[n] = got[k]; });
       if (SCENE !== 'f1') {
         // a quiet bed everywhere, plus a source in every stand so the noise comes from the terraces
-        const bed = new THREE.Audio(listener); loopIt(bed, B.crowd_bed); bed.setVolume(.35);
+        const bed = new THREE.Audio(listener); loopIt(bed, B.crowd_bed); bed.setVolume(small ? .6 : .35);
         standGroups.forEach((s, k) => {
           const a = new THREE.PositionalAudio(listener); a.setRefDistance(14); a.setRolloffFactor(.9); a.setDistanceModel('inverse');
           a.position.set(0, 4, 5); s.grp.add(a); loopIt(a, B.crowd_bed, (k * 5.3) % B.crowd_bed.duration); a.setVolume(.8); s.snd = a;
@@ -2009,7 +2012,7 @@ async function init() {
         });
         sfx.engines = (v) => eng.forEach((a) => a.gain.gain.setTargetAtTime(v, listener.context.currentTime, .25));
       }
-      listener.gain.gain.setTargetAtTime(.9, listener.context.currentTime, .4);
+      listener.gain.gain.setTargetAtTime(small ? 1.15 : .9, listener.context.currentTime, .4);
     }
     const play = (buf, vol = 1, rate = 1, at = null, ref = 12) => {
       if (!on || !buf) return;
@@ -2040,14 +2043,14 @@ async function init() {
         btn.classList.toggle('loading', !ready);
         if (!ready) ready = start().catch((e) => { console.warn('sound', e); });
         await ready; btn.classList.remove('loading');
-        if (on && listener) { listener.context.resume().catch(() => {}); listener.gain.gain.setTargetAtTime(.9, listener.context.currentTime, .3); }
+        if (on && listener) { listener.context.resume().catch(() => {}); listener.gain.gain.setTargetAtTime(small ? 1.15 : .9, listener.context.currentTime, .3); }
       } else if (listener) listener.gain.gain.setTargetAtTime(0, listener.context.currentTime, .15);
     }
     show(false);
-    btn.addEventListener('click', () => { const was = armed; armed = true; unhook(); setOn(was ? !on : true, true); });
-    window.addEventListener('ffg:sound', (e) => { if (!!e.detail !== on) { unhook(); setOn(!!e.detail, false); } });
+    btn.addEventListener('click', () => { wake(); const was = armed; armed = true; unhook(); setOn(was ? !on : true, true); });
+    window.addEventListener('ffg:sound', (e) => { if (e.detail) wake(); if (!!e.detail !== on) { unhook(); setOn(!!e.detail, false); } });
     const GEST = ['click', 'keydown', 'touchend'];
-    const first = (e) => { if (e.target && e.target.closest && e.target.closest('.snd, .gsnd, .xp-snd')) return; armed = true; unhook(); if (pref() && !on) setOn(true, false); else show(on); };
+    const first = (e) => { if (e.target && e.target.closest && e.target.closest('.snd, .gsnd, .xp-snd')) return; wake(); armed = true; unhook(); if (pref() && !on) setOn(true, false); else show(on); };
     const unhook = () => GEST.forEach((g) => window.removeEventListener(g, first, true));
     GEST.forEach((g) => window.addEventListener(g, first, true));
     // some browsers allow sound straight away (for example after a click on the previous page of the site): start at once if so
