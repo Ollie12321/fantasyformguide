@@ -86,7 +86,7 @@
 
   // ---------- header pill: level ring, name and streak flame
   var pill = document.createElement('button'); pill.type = 'button'; pill.className = 'xp-pill'; pill.setAttribute('aria-haspopup', 'dialog'); pill.setAttribute('aria-expanded', 'false');
-  pill.innerHTML = '<span class="xp-ring"><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15.5" class="bg"/><circle cx="18" cy="18" r="15.5" class="fg"/></svg><b></b></span><span class="xp-t"><em></em><small></small></span><span class="xp-flame" aria-hidden="true">🔥<i></i></span>';
+  pill.innerHTML = '<span class="xp-ring" aria-hidden="true"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15.5" class="bg"/><circle cx="18" cy="18" r="15.5" class="fg"/></svg><b></b></span><span class="xp-t" aria-hidden="true"><em></em><small></small></span><span class="xp-flame" aria-hidden="true">🔥<i></i></span><span class="sr-only"></span>';
   var topIn = $('.top-in'), burger = $('.burger');
   if (topIn) topIn.insertBefore(pill, burger || null);
   var panel = document.createElement('div'); panel.className = 'xp-panel'; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Your form'); panel.hidden = true; body.appendChild(panel);
@@ -99,7 +99,7 @@
     pill.querySelector('small').textContent = Math.round(xp) + ' pts';
     pill.querySelector('.xp-flame i').textContent = S.streak;
     pill.querySelector('.xp-flame').classList.toggle('cold', S.streak < 2);
-    pill.setAttribute('aria-label', 'Level ' + (i + 1) + ', ' + LEVELS[i][1] + ', ' + Math.round(xp) + ' points, ' + S.streak + ' day streak');
+    pill.querySelector('.sr-only').textContent = 'Your form: level ' + (i + 1) + ', ' + LEVELS[i][1] + ', ' + Math.round(xp) + ' points, ' + S.streak + ' day streak';
   }
   function renderPanel() {
     if (panel.hidden) return;

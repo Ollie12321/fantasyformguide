@@ -117,6 +117,24 @@ def fetch(name, cache):
     return data
 
 
+def sanity(boot, fixtures):
+    """Stop the build (so the last good deploy stays live) if the FPL feed looks wrong."""
+    problems = []
+    if not isinstance(boot, dict):
+        raise SystemExit("FPL sanity check failed: bootstrap-static is not an object")
+    if len(boot.get("elements") or []) < 400:
+        problems.append(f"only {len(boot.get('elements') or [])} players")
+    if len(boot.get("teams") or []) != 20:
+        problems.append(f"{len(boot.get('teams') or [])} teams")
+    events = boot.get("events") or []
+    if not any(e.get("is_next") or not e.get("finished") for e in events):
+        problems.append("no upcoming gameweek")
+    if not isinstance(fixtures, list) or len(fixtures) < 100:
+        problems.append("fixtures list missing or short")
+    if problems:
+        raise SystemExit("FPL sanity check failed: " + "; ".join(problems))
+
+
 def f(x):
     try:
         return float(x)
@@ -298,8 +316,10 @@ gtag('js',new Date());gtag('config','{GA_ID}');
 <script async src="https://www.googletagmanager.com/gtag/js?id={GA_ID}"></script>"""
     gsc = f'<meta name="google-site-verification" content="{esc(GSC_TOKEN)}">' if GSC_TOKEN else ""
     canonical = SITE_URL + path
+    m = re.search(r'id="stage" data-scene="(\w+)"', body)
+    poster = f' data-poster="{m.group(1)}"' if m else ""
     return f"""<!DOCTYPE html>
-<html lang="en-GB">
+<html lang="en-GB"{poster}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -315,9 +335,8 @@ gtag('js',new Date());gtag('config','{GA_ID}');
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <script type="importmap">{{"imports":{{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/","three/examples/jsm/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/","postprocessing":"https://cdn.jsdelivr.net/npm/postprocessing@6.37.2/build/index.js","n8ao":"https://cdn.jsdelivr.net/npm/n8ao@1.10.1/dist/N8AO.js"}}}}</script>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>{'<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js" crossorigin>' if ('id="stage"' in body or 'id="vis"' in body) else ''}
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wdth,wght@0,62..125,100..900;1,62..125,100..900&family=Schibsted+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
-<script>(function(d){{d.classList.add('js');try{{var q=new URLSearchParams(location.search).get('tod'),n=new Date(),r=Math.PI/180,y=(Date.UTC(n.getUTCFullYear(),n.getUTCMonth(),n.getUTCDate())-Date.UTC(n.getUTCFullYear(),0,0))/864e5,dc=-23.44*r*Math.cos(2*Math.PI/365*(y+10)),h=(n.getUTCHours()+n.getUTCMinutes()/60-.1-12)*15*r,la=52.5*r,e=Math.asin(Math.sin(la)*Math.sin(dc)+Math.cos(la)*Math.cos(dc)*Math.cos(h))/r;d.classList.add('tod-'+(q||(e<-4?'night':e<10?'dusk':'day')))}}catch(x){{}}}})(document.documentElement)</script>
+<link rel="preload" href="/static/fonts/archivo.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/static/fonts/schibsted.woff2" as="font" type="font/woff2" crossorigin>
+<script>(function(d){{d.classList.add('js');try{{var q=new URLSearchParams(location.search).get('tod'),n=new Date(),r=Math.PI/180,y=(Date.UTC(n.getUTCFullYear(),n.getUTCMonth(),n.getUTCDate())-Date.UTC(n.getUTCFullYear(),0,0))/864e5,dc=-23.44*r*Math.cos(2*Math.PI/365*(y+10)),h=(n.getUTCHours()+n.getUTCMinutes()/60-.1-12)*15*r,la=52.5*r,e=Math.asin(Math.sin(la)*Math.sin(dc)+Math.cos(la)*Math.cos(dc)*Math.cos(h))/r;var t=q||(e<-4?'night':e<10?'dusk':'day');d.classList.add('tod-'+t);var ps=d.getAttribute('data-poster');if(ps){{var l=document.createElement('link');l.rel='preload';l.as='image';l.fetchPriority='high';l.href='/static/posters/'+ps+'-'+(t==='night'?'night':'day')+(innerWidth<=900?'-m':'')+'.webp';document.head.appendChild(l)}}}}catch(x){{}}}})(document.documentElement)</script>
 <link rel="stylesheet" href="/static/style.css?v={ASSET_V}">
 {gsc}
 {ga}
@@ -622,6 +641,7 @@ def build_preview(write, page, players, pool, teams, fixtures_gw, team_fx, gw, d
 def build(cache=False):
     boot = fetch("bootstrap-static/", cache)
     fixtures = fetch("fixtures/", cache)
+    sanity(boot, fixtures)
     teams = {t["id"]: t for t in boot["teams"]}
     events = boot["events"]
     nxt = next((e for e in events if e["is_next"]), None) or next(e for e in events if not e["finished"])

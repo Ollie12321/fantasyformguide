@@ -4,6 +4,9 @@ if (canvas) init().catch((e) => { console.warn('stage', e); canvas.remove(); });
 
 async function init() {
   const THREE = await import('three');
+  // let the page paint and settle before the 3D starts; the poster image covers the gap
+  if (document.readyState !== 'complete') await new Promise((r) => addEventListener('load', r, { once: true }));
+  await new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 1200 }) : setTimeout(r, 300)));
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const small = innerWidth <= 900;
   const SCENE = canvas.dataset.scene || 'football';

@@ -5,6 +5,9 @@ if (cv) init().catch((e) => { console.warn('vis', e); cv.remove(); });
 
 async function init() {
   const THREE = await import('three');
+  // let the page paint and settle before the 3D starts; the poster image covers the gap
+  if (document.readyState !== 'complete') await new Promise((r) => addEventListener('load', r, { once: true }));
+  await new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 1200 }) : setTimeout(r, 300)));
   const kind = cv.dataset.vis, D = JSON.parse(cv.dataset.d || 'null');
   // clip mode (?clip=1): the scene fills a vertical 9:16 frame for social videos, rendered frame by frame
   const QS = new URLSearchParams(location.search), CLIP = QS.has('clip');
