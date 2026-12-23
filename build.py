@@ -511,17 +511,22 @@ def build_player_pages(write, page, players, pool, teams, future_gws, team_fx, g
         crumbs = json.dumps({"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
             {"@type": "ListItem", "position": 1, "name": "Projections", "item": f"{SITE_URL}/players/"},
             {"@type": "ListItem", "position": 2, "name": p["full"], "item": f"{SITE_URL}/players/{p['slug']}/"}]})
+        vd = {"k": kit, "n": p["name"], "t": p["team"], "p": p["pos"], "v": p["proj"], "c": p["price"], "gw": gw}
+        mx = max(p["gwp"] + [1])
+        bars = "".join(f'<div class="pch-b"><b>{v:.1f}</b><span style="--h:{max(3, v / mx * 100):.0f}%;--d:{k * .08:.2f}s" class="f{(fxs.get(g) or [(0, 0, 0)])[0][2]}"></span><i>GW{g}</i></div>' for k, (g, v) in enumerate(zip(future_gws, p["gwp"])))
+        me = {"i": p["id"], "team": p["team"], "pos": p["pos"], "price": p["price"], "name": p["name"], "cap": (cap - 1) if cap and cap <= 25 else 99, "gw": gw}
         body = f"""
-<section class="phead pl-head">
-  {shirt_svg(kit, p['pos'])}
-  <div>
+<section class="vhead vh-player"><canvas id="vis" data-vis="player" data-d='{esc(json.dumps(vd, separators=(",", ":")))}' aria-hidden="true"></canvas>
+  <div class="vhead-l phead">
     <p class="kicker"><a href="/players/">Projections</a> · {esc(tm['name'])} · {POS_LONG[p['pos']][:-1]}</p>
     <h1>{esc(p['full'])}</h1>
     <p class="lede">{esc(p['name'])} costs {price(p['price'])} in Fantasy Premier League and is owned by {p['own']:.1f}% of managers. Our model projects {p['proj']:.1f} points for Gameweek {gw}, ranked {rk} of {n_pos} {POS_LONG[p['pos']].lower()}.</p>
     <span class="verdict {vcls}">{verdict}</span>
+    <div class="pl-act" data-me='{esc(json.dumps(me, separators=(",", ":")))}'><button class="btn hot" type="button" data-pl="add">Add to my squad</button><button class="btn ghost" type="button" data-pl="cap">Make him my captain</button></div>
   </div>
 </section>
 <section class="ptiles">{tiles}</section>
+<section class="panel rv pch"><div class="panel-h"><h2>Projected points, next six</h2><span class="pch-tot">{p['proj6']:.1f}<small>total</small></span></div><div class="pch-bars">{bars}</div><p class="pch-key">Bar colour shows how hard the fixture is: green easy, orange tough.</p></section>
 <section class="panel"><div class="panel-h"><h2>Fixtures and projected points</h2></div><div class="fx-strip">{strip}</div>
 <p class="muted">Fixture colours come from our attack and defence ratings. Points are model projections, not promises.</p></section>
 <section class="panel"><h2>Our read</h2><ul class="list">{''.join(f'<li>{n}</li>' for n in notes)}</ul>
@@ -578,19 +583,37 @@ def build_preview(write, page, players, pool, teams, fixtures_gw, team_fx, gw, d
     if c2 and c3:
         cap_txt += f"<p>Next come {link(c2)} ({c2['proj']:.1f}, {esc(c2['fx'])}) and {link(c3)} ({c3['proj']:.1f}, {esc(c3['fx'])}). The full order is on the <a href=\"/captains/\">captain rankings</a>.</p>"
     li = lambda rows: "".join(f"<li>{r}</li>" for r in rows)
+    def diff_line(p):
+        return f"{link(p)} ({esc(p['team'])}, {price(p['price'])}): {p['proj']:.1f} projected, {p['own']:.1f}% owned"
+
+    def form_line(p):
+        return f"{link(p)}: {p['form']:.1f} a game lately against {p['ppg']:.1f} this season"
+
+    def news_line(p):
+        return f"{link(p)} ({p['own']:.1f}% owned): {esc(p['news'])}"
+
+    capcards = "".join(f'<div class="sc-cap"><span>{i + 1:02d}</span><b>{link(p)}</b><i>{esc(p["team"])} · {esc(p["fx"])}</i><strong data-count="{p["proj"]:.1f}">{p["proj"]:.1f}</strong></div>' for i, p in enumerate(caps))
+    chips = lambda rows: "".join(f'<li><span class="fd f{b}">{BAND_NAME[b]}</span><b>{esc(n)}</b> play {esc(f)}</li>' for b, _, n, f in rows)
+    chapters = [
+        ("The week ahead", f"<p>{intro}</p>"),
+        ("Captaincy", f'<div class="sc-caps">{capcards}</div>{cap_txt}'),
+        ("Fixtures to target", f'<ul class="list sc-fx">{chips(good) or "<li>No standout fixtures this week.</li>"}</ul>'),
+        ("Fixtures to avoid", f'<ul class="list sc-fx">{chips(bad) or "<li>Nothing brutal this week.</li>"}</ul>'),
+        ("Differentials", f'<ul class="list">{li(diff_line(p) for p in diffs)}</ul>'),
+        ("Hot form", f'<ul class="list">{li(form_line(p) for p in hot)}</ul>'),
+        ("Injury watch", f'<ul class="list">{li(news_line(p) for p in flagged) or "<li>No big-name doubts right now.</li>"}</ul>'),
+    ]
+    rail = "".join(f'<li><a href="#ch{i + 1}"><span>{i + 1:02d}</span>{esc(t)}</a></li>' for i, (t, _) in enumerate(chapters))
+    secs = "".join(f'<section class="ch" id="ch{i + 1}" data-n="{i + 1:02d}"><p class="ch-k">Chapter {i + 1:02d}</p><h2>{esc(t)}</h2>{h}</section>' for i, (t, h) in enumerate(chapters))
     body = page_head(f"FPL · Gameweek {gw}", f"Gameweek {gw} preview",
                      f"Captains, fixtures to target, differentials and injury news for FPL Gameweek {gw}, written from our model's numbers.", stamp) + f"""
-<article class="prose panel">
-<h2>The week ahead</h2><p>{intro}</p>
-<h2>Captaincy</h2>{cap_txt}
-<h2>Fixtures to target</h2><ul class="list">{li(f"{esc(n)} play {esc(f)}, rated {BAND_NAME[b].lower()}" for b, _, n, f in good) or '<li>No standout fixtures this week.</li>'}</ul>
-<h2>Fixtures to avoid</h2><ul class="list">{li(f"{esc(n)} play {esc(f)}, rated {BAND_NAME[b].lower()}" for b, _, n, f in bad) or '<li>Nothing brutal this week.</li>'}</ul>
-<h2>Differentials</h2><ul class="list">{li(f"{link(p)} ({esc(p['team'])}, {price(p['price'])}): {p['proj']:.1f} projected, {p['own']:.1f}% owned" for p in diffs)}</ul>
-<h2>Hot form</h2><ul class="list">{li(f"{link(p)}: {p['form']:.1f} a game lately against {p['ppg']:.1f} this season" for p in hot)}</ul>
-<h2>Injury watch</h2><ul class="list">{li(f"{link(p)} ({p['own']:.1f}% owned): {esc(p['news'])}" for p in flagged) or '<li>No big-name doubts right now.</li>'}</ul>
+<div class="scrolly">
+<aside class="sc-rail" aria-label="Chapters"><b class="sc-num">01</b><span class="sc-prog"><i></i></span><ol>{rail}</ol></aside>
+<article class="prose sc-body">{secs}
 <p class="muted">Every number here comes from our projection model using public FPL data. They are estimates, not promises. Updated twice a day.</p>
 </article>
-<div class="cta-row"><a class="btn hot" href="/captain-clash/">Play Captain Clash</a><a class="btn ghost" href="/players/">All projections</a></div>"""
+</div>
+<div class="cta-row"><a class="btn hot" href="/squad-builder/">Build your squad</a><a class="btn ghost" href="/captains/">Pick your captain</a><a class="btn ghost" href="/players/">All projections</a></div>"""
     write("/gameweek-preview/", page("/gameweek-preview/", f"FPL Gameweek {gw} Preview: Captains, Fixtures and Differentials | {SITE_NAME}",
                                      f"FPL Gameweek {gw} preview: who to captain, fixtures to target and avoid, differentials and injury news.", body))
 
@@ -786,20 +809,21 @@ def build(cache=False):
 
     # ---- captains
     rows = "".join(
-        f"""<tr><td class="rk">{i + 1:02d}</td><td><b>{esc(p['name'])}</b>{f'<span class="doubt" title="{esc(p["news"])}">{p["chance"]}%</span>' if p['news'] and p['chance'] is not None else ''}<small>{esc(p['team'])} · {p['pos']}</small></td>
+        f"""<tr data-i="{i}" data-n="{esc(p['name'])}"><td class="rk"><button class="capbtn" type="button" aria-label="Make {esc(p['name'])} your captain">C</button><span>{i + 1:02d}</span></td><td><b>{esc(p['name'])}</b>{f'<span class="doubt" title="{esc(p["news"])}">{p["chance"]}%</span>' if p['news'] and p['chance'] is not None else ''}<small>{esc(p['team'])} · {p['pos']}</small></td>
 <td>{esc(p['fx'])}</td><td class="n">{price(p['price'])}</td><td class="n">{p['own']:.1f}%</td><td class="n meter" style="--w:{p['proj'] / pool[0]['proj'] * 100:.0f}%"><span>{p['proj']:.1f}</span></td></tr>"""
         for i, p in enumerate(pool[:25])
     )
     podium = [{"n": p["name"], "t": p["team"], "p": p["pos"], "f": p["fx"], "v": round(p["proj"], 1), "k": kit_for(p["team"])} for p in pool[:3]]
     body = vis_head("podium", podium, f"FPL · Gameweek {gw}", "Captain rankings",
-                     f"Every available player ranked by projected points for Gameweek {gw}. Doubles count both games.", stamp) + f"""
-<div class="tablebox"><table class="grid"><thead><tr><th>#</th><th>Player</th><th>Fixture</th><th class="n">Price</th><th class="n">Owned</th><th class="n">Proj.</th></tr></thead><tbody>{rows}</tbody></table></div>
+                     f"Every available player ranked by projected points for Gameweek {gw}. Doubles count both games.", stamp,
+                     '<p class="cap-hint" id="cap-hint">Drag the armband onto your captain, or tap <span class="capbtn-demo">C</span> in the table.</p>') + f"""
+<div class="tablebox"><table class="grid capt" data-gw="{gw}"><thead><tr><th>#</th><th>Player</th><th>Fixture</th><th class="n">Price</th><th class="n">Owned</th><th class="n">Proj.</th></tr></thead><tbody>{rows}</tbody></table></div>
 <p class="muted">Projections are model estimates. An orange % tag means a doubt: hover or tap it for the news.</p>"""
     write("/captains/", page("/captains/", f"FPL Gameweek {gw} Captain Picks: Top 25 Ranked | {SITE_NAME}",
                              f"Who to captain in FPL Gameweek {gw}? The top 25 options ranked by projected points from expected goals, assists and fixtures.", body))
 
     # ---- projections
-    pdata = [{**{k: p[k] for k in ("name", "team", "pos", "price", "own", "proj", "proj6", "form", "pts", "xgi90", "fx")}, "s": p.get("slug", "")}
+    pdata = [{**{k: p[k] for k in ("name", "team", "pos", "price", "own", "proj", "proj6", "form", "pts", "xgi90", "fx")}, "s": p.get("slug", ""), "i": p["id"], "g": p["gwp"], "d": 1 if (p["chance"] is not None and p["chance"] < 75) else 0}
              for p in sorted([p for p in players if p["mins"] >= 90], key=lambda p: -p["proj"])]
     opts = "".join(f'<option value="{v}">£{v / 10:.1f}m</option>' for v in range(45, 150, 5))
     body = vis_head("galaxy", None, "Every player", "Projections", "Filter by position and price, search by name, sort by any column. Drag the galaxy to spin it: every dot is a player.", stamp,
@@ -811,6 +835,7 @@ def build(cache=False):
 </div>
 <div class="tablebox"><table class="grid sortable" id="ptable"><thead><tr><th data-k="name">Player</th><th data-k="fx">GW{gw}</th><th class="n" data-k="price">Price</th><th class="n" data-k="own">Owned</th><th class="n" data-k="form">Form</th><th class="n" data-k="xgi90">xGI/90</th><th class="n" data-k="pts">Pts</th><th class="n desc" data-k="proj">GW{gw}</th><th class="n" data-k="proj6">Next 6</th></tr></thead><tbody></tbody></table></div>
 <script id="pdata" type="application/json">{json.dumps(pdata, separators=(",", ":"))}</script>
+<script id="pkits" type="application/json">{json.dumps({"kits": {t["short_name"]: kit_for(t["short_name"]) for t in teams.values()}, "gws": future_gws}, separators=(",", ":"))}</script>
 <p class="muted">xGI/90 is expected goal involvements per 90 minutes. Next 6 adds up projections for the next six gameweeks.</p>"""
     write("/players/", page("/players/", f"FPL Player Projections and Expected Points, Gameweek {gw} | {SITE_NAME}",
                             "Projected FPL points for every Premier League player this gameweek and the next six, with price, ownership, form and xGI filters.", body))
@@ -866,6 +891,7 @@ def build(cache=False):
     body = vis_head("skyline", sky, "Next six gameweeks", "Fixture planner",
                      "Every team's run rated by expected goal difference from our attack and defence ratings, easiest first.", stamp) + f"""
 <div class="legend"><span class="fd f1">Great</span><span class="fd f2">Good</span><span class="fd f3">Even</span><span class="fd f4">Tough</span><span class="fd f5">Brutal</span></div>
+<div class="fx-tools"><span>Tap a team to light up its run</span><button class="btn hot fx-best" type="button" data-t="{frows[0][2]['t']}">Show the easiest run</button><button class="chip fx-clear" type="button" hidden>Show all</button></div>
 <div class="tablebox"><table class="grid fixtures"><thead><tr><th>Team</th>{''.join(f'<th>GW{g}</th>' for g in future_gws)}<th class="n">Run</th></tr></thead><tbody>{''.join(r[1] for r in frows)}</tbody></table></div>
 <p class="muted">H means home, a means away. Ratings blend season-long expected goals with the last six results.</p>"""
     write("/fixtures/", page("/fixtures/", f"FPL Fixture Planner: Next 6 Gameweeks Rated | {SITE_NAME}",

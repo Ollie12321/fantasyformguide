@@ -94,5 +94,30 @@
     });
   }
 
+  /* gameweek preview: chapters, a sticky rail that follows you, numbers that count up */
+  var scr = document.querySelector('.scrolly');
+  if (scr) {
+    var chs = $$('.ch', scr), num = scr.querySelector('.sc-num'), links = $$('.sc-rail li', scr), prog = scr.querySelector('.sc-prog i');
+    gsap.fromTo(prog, { scaleY: 0, scaleX: 0 }, { scaleY: 1, scaleX: 1, ease: 'none', scrollTrigger: { trigger: scr.querySelector('.sc-body'), start: 'top 60%', end: 'bottom 70%', scrub: .3 } });
+    var setCh = function (i) {
+      links.forEach(function (l, k) { l.classList.toggle('on', k === i); l.classList.toggle('done', k < i); });
+      var t = chs[i].getAttribute('data-n');
+      if (num.textContent === t) return;
+      if (window.ScrambleTextPlugin) gsap.to(num, { duration: .5, scrambleText: { text: t, chars: '0123456789', speed: .6 } }); else num.textContent = t;
+      gsap.fromTo(num, { scale: 1.25 }, { scale: 1, duration: .6, ease: 'elastic.out(1,.4)' });
+    };
+    chs.forEach(function (ch, i) {
+      ST.create({ trigger: ch, start: 'top 55%', end: 'bottom 55%', onToggle: function (self) { if (self.isActive) setCh(i); } });
+      var kids = ch.querySelectorAll('.ch-k, p, li, .sc-cap');
+      gsap.from(kids, { y: 34, opacity: 0, duration: .7, ease: 'power3.out', stagger: .06, clearProps: 'transform,opacity', scrollTrigger: { trigger: ch, start: 'top 80%', once: true } });
+      var h = ch.querySelector('h2'), sp = h && split(h);
+      if (sp) gsap.from(sp.chars, { yPercent: 100, opacity: 0, duration: .6, ease: 'power4.out', stagger: .015, scrollTrigger: { trigger: ch, start: 'top 80%', once: true } });
+    });
+    $$('.sc-cap strong[data-count]', scr).forEach(function (el, k) {
+      var o = { v: 0 }, to = parseFloat(el.getAttribute('data-count'));
+      gsap.to(o, { v: to, duration: 1.3, delay: k * .15, ease: 'power2.out', onUpdate: function () { el.textContent = o.v.toFixed(1); }, scrollTrigger: { trigger: el, start: 'top 85%', once: true } });
+    });
+  }
+
   addEventListener('load', function () { ST.refresh(); });
 })();

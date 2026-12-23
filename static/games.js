@@ -114,7 +114,7 @@ async function squad(el) {
   const POSES = ['GK', 'DEF', 'MID', 'FWD'];
   let S = { picks: { GK: [], DEF: [], MID: [], FWD: [] }, cap: 0, rated: '' };
   try { const o = JSON.parse(localStorage.getItem(KEY)); if (o && o.picks) { POSES.forEach((k) => { S.picks[k] = (o.picks[k] || []).filter((i) => byId.has(i) && byId.get(i).p === k).slice(0, LIM[k]); }); S.cap = byId.has(o.cap) ? o.cap : 0; S.rated = o.rated || ''; } } catch (e) {}
-  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+  const save = () => { try { const m = {}; ids().forEach((i) => { const p = byId.get(i); m[i] = [p.c, p.t, p.p]; }); S.m = m; localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
   const ids = (pk = S.picks) => [].concat(pk.GK, pk.DEF, pk.MID, pk.FWD);
   const spent = (pk = S.picks) => ids(pk).reduce((a, i) => a + byId.get(i).c, 0);
   const club = (t, pk = S.picks) => ids(pk).filter((i) => byId.get(i).t === t).length;

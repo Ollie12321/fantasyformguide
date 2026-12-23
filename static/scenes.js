@@ -148,7 +148,8 @@ async function init() {
         c.position.set(X[i], H[i] + 2.85 + (i ? 0 : .3), 0); scene.add(c); f.card = c;
       });
       // captain's armband: lime band with a C
-      const arm = new THREE.Group(); arm.position.set(-5.4, 3.3, -1.6); arm.scale.setScalar(.8); scene.add(arm);
+      const HOME = new THREE.Vector3(small ? 0 : 3.9, small ? 6.6 : 5.9, -.6), HS = small ? .5 : .5;
+      const arm = new THREE.Group(); arm.position.copy(HOME); arm.scale.setScalar(HS); scene.add(arm);
       const band = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, .9, 64, 1, true), std('#c8f53c', { side: THREE.DoubleSide, roughness: .4 })); band.castShadow = true; arm.add(band);
       const edge = new THREE.MeshStandardMaterial({ color: '#0b1a12', roughness: .4 });
       [.45, -.45].forEach((y) => { const e = new THREE.Mesh(new THREE.TorusGeometry(1.5, .05, 10, 64), edge); e.rotation.x = Math.PI / 2; e.position.y = y; arm.add(e); });
@@ -156,12 +157,52 @@ async function init() {
       const C2 = C.clone(); C2.position.z = -1.56; C2.rotation.y = Math.PI; arm.add(C2);
       [-2.55, 0, 2.55].forEach((x, i) => { const b = beam(1.6, 9, i === 1 ? '#fff6cf' : '#ffffff', i === 1 ? .32 : .18); b.position.x = x; b.position.y = 4.5; b.rotation.x = Math.PI; scene.add(b); });
       const fall = confetti(small ? 140 : 260, 10, 8, 4, .2);
+      // the armband is yours to place: drag it onto a player (or pick one in the table) and it snaps onto his arm
+      const hint = chip('DRAG TO CAPTAIN', '#0b1a12', '#c8f53c', 2.1); scene.add(hint);
+      let capIdx = -1, capName = '', drag = false, Tn = 0, snapAt = -9, tag = null;
+      const ray = new THREE.Raycaster(), m = new THREE.Vector2(), plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -1.2), hitP = new THREE.Vector3(), dragP = new THREE.Vector3();
+      const wp = new THREE.Vector3(), wq = new THREE.Quaternion(), tmp = new THREE.Vector3(), q0 = new THREE.Quaternion();
+      const ndc = (e) => { const r = cv.getBoundingClientRect(); m.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(m, camera); };
+      const onBand = (e) => { ndc(e); return ray.intersectObject(arm, true).length > 0; };
+      const setTag = (txt) => { if (tag) { scene.remove(tag); tag = null; } if (txt) { tag = chip(txt, '#c8f53c', '#0b1a12', 2.9); scene.add(tag); } };
+      function choose(i, name, burst, from3d) {
+        capIdx = i; capName = name || ''; snapAt = Tn; hint.visible = false;
+        setTag(i > 2 && name ? 'C · ' + name.toUpperCase() : '');
+        if (burst && i <= 2 && i >= 0) { popConfetti(X[i], H[i] + 2, 0, 200); figs[i].cheerUntil = Tn + 2.6; }
+        if (from3d) dispatchEvent(new CustomEvent('ffg:captain', { detail: { i, n: name, burst: true, from: '3d' } }));
+      }
+      cv.addEventListener('pointermove', (e) => {
+        if (drag) { ndc(e); if (ray.ray.intersectPlane(plane, hitP)) dragP.copy(hitP); return; }
+        cv.style.cursor = onBand(e) ? 'grab' : '';
+      });
+      cv.addEventListener('pointerdown', (e) => { if (!onBand(e)) return; drag = true; cv.setPointerCapture(e.pointerId); cv.style.cursor = 'grabbing'; ndc(e); if (ray.ray.intersectPlane(plane, hitP)) dragP.copy(hitP); capIdx = -1; setTag(''); e.preventDefault(); });
+      cv.addEventListener('pointerup', (e) => {
+        if (!drag) return; drag = false; cv.style.cursor = '';
+        const r = cv.getBoundingClientRect(); let best = -1, bd = 1e9;
+        figs.forEach((f, i) => { tmp.set(X[i], H[i] + 1.2, 0).project(camera); const sx = (tmp.x + 1) / 2 * r.width + r.left, sy = (1 - tmp.y) / 2 * r.height + r.top, d = Math.hypot(sx - e.clientX, sy - e.clientY); if (d < bd) { bd = d; best = i; } });
+        if (best >= 0 && bd < Math.max(110, r.width * .09)) choose(best, (D[best] || {}).n, true, true); else { hint.visible = capIdx < 0; }
+      });
+      addEventListener('ffg:captain', (e) => { const d = e.detail || {}; if (d.from === '3d') return; choose(d.i, d.n, d.burst, false); });
+      if (window.__ffgCap) choose(window.__ffgCap.i, window.__ffgCap.n, false, false);
       return {
         cam: { wide: [[-.6, 4.4, 15.5], [-.6, 3, 0]], narrow: [[-.8, 6, 26], [-.8, 3.4, 0]] },
         update(t, dt) {
-          arm.rotation.y = t * .6; arm.rotation.z = .25; arm.position.y = 3.3 + Math.sin(t * 1.2) * .15;
+          Tn = t;
+          if (drag) { arm.position.lerp(dragP, .35); arm.scale.lerp(tmp.setScalar(HS * .8), .2); arm.rotation.set(0, t * 4, .25); }
+          else if (capIdx >= 0 && capIdx <= 2) {
+            // on his left arm, following the arm as it moves
+            const f = figs[capIdx], up = f.arms[0]; up.updateWorldMatrix(true, false); up.getWorldPosition(wp); up.getWorldQuaternion(wq);
+            wp.add(tmp.set(0, -.12, 0).applyQuaternion(wq));
+            const k = Math.min(1, (t - snapAt) * 3.2);
+            arm.position.lerp(wp, k < 1 ? .22 : 1); arm.quaternion.slerp(wq, k < 1 ? .2 : 1); arm.scale.lerp(tmp.setScalar(.1), k < 1 ? .2 : 1);
+          } else {
+            arm.position.lerp(tmp.set(HOME.x, HOME.y + Math.sin(t * 1.2) * .15, HOME.z), .08); arm.scale.lerp(tmp.setScalar(HS), .1);
+            q0.setFromEuler(new THREE.Euler(0, t * .6, .25)); arm.quaternion.slerp(q0, .15);
+          }
+          hint.position.set(HOME.x - .2, HOME.y + 1.05 + Math.sin(t * 2.4) * .06, HOME.z + .4);
+          if (tag) tag.position.set(HOME.x - .3, HOME.y + 1.05, HOME.z + .4);
           figs.forEach((f, i) => {
-            const cheer = i === 0 && (t % 5) < 2.2, k = Math.sin(t * (cheer ? 9 : 5) + i);
+            const cheer = (f.cheerUntil || 0) > t || (capIdx < 0 && i === 0 && (t % 5) < 2.2) || (capIdx === i && (t % 6) < 1.4), k = Math.sin(t * (cheer ? 9 : 5) + i);
             f.arms.forEach((a, j) => { a.rotation.x = cheer ? -2.8 + k * .2 : -1 - Math.abs(k) * .35; a.rotation.z = (j ? 1 : -1) * (cheer ? .35 : .5); });
             f.root.position.y = H[i] + (cheer ? Math.abs(Math.sin(t * 7)) * .35 : 0);
             f.card.position.y = H[i] + 2.85 + (i ? 0 : .3) + Math.sin(t * 1.4 + i) * .08;
@@ -257,14 +298,15 @@ async function init() {
         ray.setFromCamera(m, camera); const hit = ray.intersectObject(im)[0]; if (!hit) return;
         const k = cells[hit.instanceId], tr = document.querySelector(`tr[data-t="${rows[k.i].t}"]`);
         hlRow = k.i; hlAt = Tn;
-        if (tr) { tr.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' }); tr.classList.remove('hl'); void tr.offsetWidth; tr.classList.add('hl'); }
+        if (tr) { tr.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' }); dispatchEvent(new CustomEvent('ffg:team-scene', { detail: { t: rows[k.i].t } })); }
       });
       cv.addEventListener('pointerleave', () => showTip(''));
+      addEventListener('ffg:team', (e) => { const i = rows.findIndex((r) => r.t === e.detail.t); if (i >= 0) { hlRow = i; hlAt = Tn + 999; } else { hlRow = -1; } });
       return {
         cam: { wide: [[-3, 14, 21], [0, .8, 0]], narrow: [[0, 25, 37], [0, .5, 0]] },
         update(t) {
           Tn = t;
-          const sweep = (t * .8) % (gws.length + 2), hl = Math.max(0, 1 - (t - hlAt) / 3);
+          const sweep = (t * .8) % (gws.length + 2), hl = hlAt > t ? 1 : Math.max(0, 1 - (t - hlAt) / 3);
           cells.forEach((k, idx) => {
             const g = ease(Math.min(1, Math.max(0, (t - k.d) / .9))), glow = Math.max(Math.max(0, 1 - Math.abs(sweep - k.j) * 1.4), k.i === hlRow ? hl * (.6 + .4 * Math.sin(t * 10)) : 0);
             o.position.set(k.x, 0, k.z); o.scale.set(.86, Math.max(.001, k.h * g * (1 + glow * .12)), .86); o.updateMatrix(); im.setMatrixAt(idx, o.matrix);
@@ -407,6 +449,56 @@ async function init() {
           if (done && won) { f.root.position.y = .32 + Math.abs(Math.sin(t * 6)) * .25; f.arms.forEach((a, j) => { a.rotation.x = -2.8 + Math.sin(t * 9 + j) * .2; a.rotation.z = (j ? 1 : -1) * .4; }); }
           if (nameCard) nameCard.position.y = 4.15 + Math.sin(t * 1.3) * .08;
           clues.forEach((s, i) => { const a = t * .45 + i / clues.length * Math.PI * 2; s.position.set(Math.cos(a) * 3, 1.1 + (i % 3) * .75 + Math.sin(t + i) * .08, Math.sin(a) * 1.8); });
+        },
+      };
+    },
+
+    // player pages: him on a turntable in his kit, name on his back, doing keepy-ups; tap him to celebrate
+    async player() {
+      const { RoundedBoxGeometry } = await import('three/addons/geometries/RoundedBoxGeometry.js');
+      const P = D || {}, k = P.k || kits.green, gk = P.p === 'GK';
+      const kit = gk ? { shirt: k.gk || '#e0a800', shorts: '#15191a', socks: k.gk || '#e0a800' } : k;
+      const T = new THREE.Group(); scene.add(T);
+      const plate = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.8, .3, 64), std('#ffffff', { roughness: .35 })); plate.position.y = .15; plate.castShadow = plate.receiveShadow = true; T.add(plate);
+      const rimM = std(kit.shirt, { emissive: kit.shirt, emissiveIntensity: .35 });
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(1.66, .05, 10, 80), rimM); rim.rotation.x = Math.PI / 2; rim.position.y = .3; T.add(rim);
+      const f = figure({ ...kit, skin: skins[(P.n || '').length % skins.length], hair: hairs[(P.n || '').length % hairs.length] });
+      f.root.position.y = .3; f.root.scale.setScalar(1.45); T.add(f.root);
+      // surname on the back of the shirt (box face 5 is the back)
+      const torso = f.body.children[0], nm = (P.n || '').toUpperCase(), fg = new THREE.Color(kit.shirt).getHSL({}).l > .6 ? '#0b1a12' : '#ffffff';
+      const backT = tex(256, 256, (g, w, h) => { g.fillStyle = kit.shirt; g.fillRect(0, 0, w, h); if (kit.stripe) { g.fillStyle = kit.stripe; for (let i = 1; i < 7; i += 2) g.fillRect(i * w / 7, 0, w / 7, h); } g.fillStyle = kit.stripe ? 'rgba(11,26,18,.75)' : 'transparent'; g.fillRect(0, 40, w, 70); g.fillStyle = kit.stripe ? '#fff' : fg; g.textAlign = 'center'; fit(g, nm, w - 30, 56); g.fillText(nm, w / 2, 95); g.font = 'italic 900 110px "Archivo", sans-serif'; g.fillText('★', w / 2, 220); });
+      const side = Array.isArray(torso.material) ? torso.material : [torso.material, torso.material, torso.material, torso.material, torso.material, torso.material];
+      torso.material = [side[0], side[1], side[2], side[3], side[4], new THREE.MeshStandardMaterial({ map: backT, roughness: .7 })];
+      const ball = new THREE.Mesh(new THREE.IcosahedronGeometry(.17, 2), std('#ffffff', { roughness: .4, flatShading: true })); ball.castShadow = true; T.add(ball);
+      const c = card({ top: `GW${P.gw || ''} projection`, title: P.n || '', sub: `${P.t || ''} · ${P.p || ''} · £${((P.c || 0) / 10).toFixed(1)}m`, big: (+P.v || 0).toFixed(1), col: '#0fa356' }, 3.1);
+      c.position.set(0, 4.35, 0); scene.add(c);
+      const b = beam(2, 10, '#fff7d6', .24); b.rotation.x = Math.PI; b.position.y = 5; scene.add(b);
+      let Tn = 0, party = -9, spinBoost = 0;
+      const ray = new THREE.Raycaster(), m = new THREE.Vector2();
+      const hitF = (e) => { const r = cv.getBoundingClientRect(); m.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(m, camera); return ray.intersectObject(T, true).length > 0; };
+      cv.addEventListener('pointermove', (e) => { cv.style.cursor = hitF(e) ? 'pointer' : ''; });
+      cv.addEventListener('click', (e) => { if (!hitF(e)) return; party = Tn; spinBoost = 6; popConfetti(0, 3.2, 0, 160); dispatchEvent(new CustomEvent('ffg:poke', { detail: { what: 'Celebration', x: e.clientX, y: e.clientY } })); });
+      addEventListener('ffg:player-cheer', () => { party = Tn; spinBoost = 4; popConfetti(0, 3.4, 0, 220); });
+      return {
+        cam: { wide: [[0, 2.8, 11], [0, 2.1, 0]], narrow: [[0, 3.6, 17], [0, 2.4, 0]] },
+        update(t, dt) {
+          Tn = t; spinBoost *= Math.exp(-dt * 1.5); T.rotation.y += dt * (.45 + spinBoost);
+          const cheer = t - party < 2.4;
+          if (cheer) {
+            f.root.position.y = .3 + Math.abs(Math.sin((t - party) * 7)) * .55;
+            f.arms.forEach((a, j) => { a.rotation.x = -2.8 + Math.sin(t * 10 + j) * .2; a.rotation.z = (j ? 1 : -1) * .4; });
+            f.legs.forEach((l, j) => { l.rotation.x = Math.sin(t * 12 + j * Math.PI) * .4; });
+            ball.position.set(.9, .45 + Math.abs(Math.sin(t * 5)) * .2, .5);
+          } else {
+            // keepy-ups: the right foot flicks up each time the ball comes down
+            const ph = (t * 1.4) % 1, y = Math.sin(ph * Math.PI) * 1.15, kick = Math.max(0, 1 - Math.min(ph, 1 - ph) * 6);
+            f.root.position.y = .3;
+            f.legs[1].rotation.x = -kick * .7; f.legs[0].rotation.x = kick * .1;
+            f.arms.forEach((a, j) => { a.rotation.x = -.35 + Math.sin(t * 3 + j) * .08; a.rotation.z = (j ? 1 : -1) * .35; });
+            ball.position.set(.17, .76 + y, .62); ball.rotation.x += dt * 6;
+          }
+          rimM.emissiveIntensity = cheer ? 1.4 + Math.sin(t * 12) * .5 : .35;
+          c.position.y = 4.35 + Math.sin(t * 1.3) * .08;
         },
       };
     },

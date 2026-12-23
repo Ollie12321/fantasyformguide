@@ -154,6 +154,47 @@
     c.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
   });
 
+  /* ---------- your squad, shared with the squad builder (ids plus price, club and position for the checks) ---------- */
+  var LIMS = { GK: 2, DEF: 5, MID: 5, FWD: 3 };
+  var squadGet = function () { var S = store.get('ffg_squad', null) || {}; S.picks = S.picks || { GK: [], DEF: [], MID: [], FWD: [] }; S.m = S.m || {}; return S; };
+  var squadIds = function (S) { return [].concat(S.picks.GK, S.picks.DEF, S.picks.MID, S.picks.FWD); };
+  function squadAdd(p) {
+    var S = squadGet(), all = squadIds(S);
+    if (all.indexOf(p.i) > -1) return 'Already in your squad';
+    if (S.picks[p.pos].length >= LIMS[p.pos]) return 'You have ' + LIMS[p.pos] + ' ' + p.pos + ' already';
+    var club = 0, spent = 0; all.forEach(function (i) { var m = S.m[i]; if (m) { spent += m[0]; if (m[1] === p.team) club++; } });
+    if (club >= 3) return 'Three from ' + p.team + ' already';
+    if (spent + p.price > 1000) return '£' + ((spent + p.price - 1000) / 10).toFixed(1) + 'm over budget';
+    S.picks[p.pos].push(p.i); S.m[p.i] = [p.price, p.team, p.pos]; store.set('ffg_squad', S); return '';
+  }
+  window.FFGsquad = { add: squadAdd, get: squadGet, ids: function () { return squadIds(squadGet()); } };
+
+  /* ---------- captains: pick yours (armband buttons, synced with the 3D podium) ---------- */
+  var capT = $('table.capt');
+  if (capT) {
+    var cgw = capT.getAttribute('data-gw'), cst = store.get('ffg_cap', {});
+    var markCap = function (i, burst) {
+      $$('tbody tr', capT).forEach(function (tr) { tr.classList.toggle('mine', tr.getAttribute('data-i') === String(i)); });
+      var tr = $('tbody tr[data-i="' + i + '"]', capT), hint = $('#cap-hint');
+      if (hint && tr) hint.innerHTML = 'Your captain: <b>' + esc(tr.getAttribute('data-n')) + '</b>. Drag the armband or tap <span class="capbtn-demo">C</span> to change.';
+      if (burst && tr && window.gsap && !reduceM) { window.gsap.fromTo(tr, { scale: 1.04 }, { scale: 1, duration: .7, ease: 'elastic.out(1,.35)' }); burstAt($('.capbtn', tr), 30); }
+    };
+    var setCap = function (i, n, burst, from3d) {
+      var first = cst.gw !== cgw || cst.paid !== cgw;
+      cst = { gw: cgw, i: i, n: n, paid: cgw }; store.set('ffg_cap', cst); markCap(i, burst);
+      if (burst && first) window.dispatchEvent(new CustomEvent('ffg:game', { detail: { pts: 10, why: 'Captain picked' } }));
+      if (burst) toast(n + ' wears the armband');
+      if (!from3d) emit('ffg:captain', '__ffgCap', { i: i, n: n, burst: burst });
+      track('captain_pick', { player: n });
+    };
+    capT.addEventListener('click', function (e) {
+      var b = e.target.closest('.capbtn'); if (!b) return; var tr = b.closest('tr');
+      setCap(+tr.getAttribute('data-i'), tr.getAttribute('data-n'), true, false);
+    });
+    window.addEventListener('ffg:captain', function (e) { var d = e.detail || {}; if (d.from === '3d') setCap(d.i, d.n, true, true); });
+    if (cst.gw === cgw && cst.n != null) { window.__ffgCap = { i: cst.i, n: cst.n }; markCap(cst.i, false); }
+  }
+
   /* ---------- projections table ---------- */
   var pd = $('#pdata');
   if (pd) {
@@ -166,7 +207,7 @@
         return (!posV || r.pos === posV) && r.price <= mx && (!term || (r.name + ' ' + r.team).toLowerCase().indexOf(term) > -1);
       }).sort(function (a, b) { var x = a[sortK], y = b[sortK]; return (typeof x === 'string' ? x.localeCompare(y) : x - y) * dir; })
         .slice(0, 200).map(function (r) {
-          return '<tr data-flip-id="' + esc(r.s || r.name) + '"><td><b>' + (r.s ? '<a href="/players/' + r.s + '/">' + esc(r.name) + '</a>' : esc(r.name)) + '</b><small>' + esc(r.team) + ' · ' + r.pos + '</small></td><td>' + esc(r.fx) + '</td>' +
+          return '<tr data-pi="' + r.i + '" data-flip-id="' + esc(r.s || r.name) + '"><td><b>' + (r.s ? '<a href="/players/' + r.s + '/">' + esc(r.name) + '</a>' : esc(r.name)) + '</b><small>' + esc(r.team) + ' · ' + r.pos + '</small></td><td>' + esc(r.fx) + '</td>' +
             '<td class="n">£' + (r.price / 10).toFixed(1) + 'm</td><td class="n">' + r.own.toFixed(1) + '%</td><td class="n">' + r.form.toFixed(1) + '</td>' +
             '<td class="n">' + r.xgi90.toFixed(2) + '</td><td class="n">' + r.pts + '</td><td class="n"><b style="color:var(--lime);font-family:var(--led)">' + r.proj.toFixed(1) + '</b></td><td class="n">' + r.proj6.toFixed(1) + '</td></tr>';
         }).join('');
@@ -182,6 +223,51 @@
       });
     });
     priceEl.addEventListener('change', function () { render(true); }); q.addEventListener('input', function () { render(false); }); render();
+    // hover (or tap on a phone) a row for the player card: next six gameweeks, and add him to your squad
+    var KD = JSON.parse(($('#pkits') || {}).textContent || '{}'), KITS = KD.kits || {}, GWS = KD.gws || [], byI = {};
+    rows.forEach(function (r) { byI[r.i] = r; });
+    var pc = document.createElement('div'); pc.className = 'pcard'; pc.hidden = true; document.body.appendChild(pc);
+    var coarseP = matchMedia('(pointer: coarse)').matches, pcFor = null, pcT = null;
+    var hidePc = function () { pc.hidden = true; pcFor = null; };
+    var showPc = function (r, tr, ev) {
+      if (pcFor === r.i && !pc.hidden) return; pcFor = r.i; clearTimeout(pcT);
+      var k = KITS[r.team] || {}, sh = r.pos === 'GK' ? (k.gk || '#e0a800') : (k.shirt || '#0fa356'), alt = r.pos === 'GK' ? sh : (k.stripe || k.band || k.sleeve || k.shorts || sh);
+      var g = r.g || [], mx = Math.max.apply(null, g.concat([1])), inS = squadIds(squadGet()).indexOf(r.i) > -1;
+      pc.innerHTML = '<div class="pc-top"><span class="pc-shirt" style="--s:' + sh + ';--t:' + alt + '"><em>' + r.pos + '</em></span><div class="pc-id"><b>' + esc(r.name) + '</b><i>' + esc(r.team) + ' · ' + r.pos + ' · £' + (r.price / 10).toFixed(1) + 'm' + (r.d ? ' · <u>doubt</u>' : '') + '</i></div><strong>' + r.proj.toFixed(1) + '<small>GW' + (GWS[0] || '') + '</small></strong></div>' +
+        '<div class="pc-bars">' + g.map(function (v, j) { return '<span><b>' + v.toFixed(1) + '</b><s style="--h:' + Math.max(4, v / mx * 100).toFixed(0) + '%"></s><i>GW' + (GWS[j] || '') + '</i></span>'; }).join('') + '</div>' +
+        '<div class="pc-meta"><span>Owned <b>' + r.own.toFixed(1) + '%</b></span><span>Form <b>' + r.form.toFixed(1) + '</b></span><span>xGI/90 <b>' + r.xgi90.toFixed(2) + '</b></span><span>Next 6 <b>' + r.proj6.toFixed(1) + '</b></span></div>' +
+        '<div class="pc-act">' + (inS ? '<a class="btn ghost" href="/squad-builder/">In your squad ✓</a>' : '<button class="btn hot" type="button" data-add>Add to my squad</button>') + (r.s ? '<a class="chip" href="/players/' + r.s + '/">Player page</a>' : '') + (coarseP ? '<button class="chip" type="button" data-x>Close</button>' : '') + '</div>';
+      pc.classList.toggle('sheet', coarseP); pc.hidden = false;
+      if (!coarseP) {
+        var rr = tr.getBoundingClientRect(), x = Math.min(innerWidth - pc.offsetWidth - 12, (ev ? ev.clientX : rr.left + 200) + 26), y = Math.max(76, Math.min(innerHeight - pc.offsetHeight - 12, rr.top + rr.height / 2 - pc.offsetHeight / 2));
+        pc.style.left = x + 'px'; pc.style.top = y + 'px';
+      }
+      if (window.gsap && !reduceM) {
+        window.gsap.fromTo(pc, { opacity: 0, y: coarseP ? 40 : 8, scale: coarseP ? 1 : .96 }, { opacity: 1, y: 0, scale: 1, duration: .3, ease: 'back.out(1.6)' });
+        window.gsap.from(pc.querySelectorAll('.pc-bars s'), { scaleY: 0, duration: .55, stagger: .05, ease: 'back.out(1.8)', transformOrigin: '50% 100%' });
+        window.gsap.from(pc.querySelector('.pc-shirt'), { rotate: -14, scale: .7, duration: .7, ease: 'elastic.out(1,.4)' });
+      }
+    };
+    if (!coarseP) {
+      tbody.addEventListener('mouseover', function (e) { var tr = e.target.closest('tr[data-pi]'); if (!tr) return; clearTimeout(pcT); var r = byI[tr.getAttribute('data-pi')]; if (r) showPc(r, tr, e); });
+      tbody.addEventListener('mouseleave', function () { pcT = setTimeout(hidePc, 260); });
+      pc.addEventListener('mouseenter', function () { clearTimeout(pcT); });
+      pc.addEventListener('mouseleave', function () { pcT = setTimeout(hidePc, 200); });
+      addEventListener('scroll', function () { if (!pc.hidden && !pc.matches(':hover')) hidePc(); }, { passive: true });
+    } else {
+      tbody.addEventListener('click', function (e) { if (e.target.closest('a')) return; var tr = e.target.closest('tr[data-pi]'); if (!tr) return; pcFor = null; showPc(byI[tr.getAttribute('data-pi')], tr, e); });
+      document.addEventListener('click', function (e) { if (!pc.hidden && !pc.contains(e.target) && !e.target.closest('#ptable tbody')) hidePc(); });
+    }
+    pc.addEventListener('click', function (e) {
+      if (e.target.closest('[data-x]')) { hidePc(); return; }
+      var b = e.target.closest('[data-add]'); if (!b) return; var r = byI[pcFor]; if (!r) return;
+      var why = squadAdd({ i: r.i, team: r.team, pos: r.pos, price: r.price });
+      if (why) { toast(why); if (window.gsap) window.gsap.fromTo(b, { x: -8 }, { x: 0, duration: .5, ease: 'elastic.out(1,.3)' }); return; }
+      var n = squadIds(squadGet()).length;
+      b.outerHTML = '<a class="btn ghost" href="/squad-builder/">In your squad ✓ (' + n + '/15)</a>';
+      toast(r.name + ' signed. ' + n + '/15 in your squad'); burstAt(pc, 30);
+      window.dispatchEvent(new CustomEvent('ffg:poke', { detail: { what: 'Signed ' + r.name, x: e.clientX, y: e.clientY } }));
+    });
     // the galaxy sends a click here: filter to that player and bring the row into view
     window.addEventListener('ffg:find-player', function (e) {
       q.value = e.detail.name; posV = ''; $$('#f-pos button').forEach(function (o) { o.classList.toggle('on', !o.getAttribute('data-v')); });
@@ -191,6 +277,58 @@
       if (tr) { tr.classList.remove('hl'); void tr.offsetWidth; tr.classList.add('hl'); }
       track('galaxy_click');
     });
+  }
+
+  /* ---------- player pages: add him to your squad, or make him your captain ---------- */
+  var plAct = $('.pl-act');
+  if (plAct) {
+    var me = JSON.parse(plAct.getAttribute('data-me')), addB = $('[data-pl="add"]', plAct), capB = $('[data-pl="cap"]', plAct);
+    var plSync = function () {
+      if (squadIds(squadGet()).indexOf(me.i) > -1) addB.outerHTML = '<a class="btn ghost" data-pl="in" href="/squad-builder/">In your squad ✓</a>';
+      var c = store.get('ffg_cap', {}); if (c.gw === String(me.gw) && c.n === me.name) capB.textContent = 'Your captain ✓';
+    };
+    plAct.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-pl]'); if (!b) return;
+      if (b.getAttribute('data-pl') === 'add') {
+        var why = squadAdd(me); if (why) { toast(why); if (window.gsap) window.gsap.fromTo(b, { x: -8 }, { x: 0, duration: .5, ease: 'elastic.out(1,.3)' }); return; }
+        var n = squadIds(squadGet()).length; toast(me.name + ' signed. ' + n + '/15 in your squad'); burstAt(b, 34);
+        window.dispatchEvent(new CustomEvent('ffg:player-cheer')); window.dispatchEvent(new CustomEvent('ffg:poke', { detail: { what: 'Signed ' + me.name, x: e.clientX, y: e.clientY } })); addB = b; plSync();
+      }
+      if (b.getAttribute('data-pl') === 'cap') {
+        var c = store.get('ffg_cap', {}), first = c.paid !== String(me.gw);
+        store.set('ffg_cap', { gw: String(me.gw), i: me.cap, n: me.name, paid: String(me.gw) }); burstAt(b, 34); toast(me.name + ' wears the armband');
+        window.dispatchEvent(new CustomEvent('ffg:player-cheer'));
+        if (first) window.dispatchEvent(new CustomEvent('ffg:game', { detail: { pts: 10, why: 'Captain picked' } }));
+        plSync();
+      }
+    });
+    plSync();
+  }
+
+  /* ---------- fixtures: light up a team's run ---------- */
+  var fxT = $('table.fixtures');
+  if (fxT) {
+    var fxClear = $('.fx-clear'), fxBest = $('.fx-best'), litT = '';
+    var light = function (t, fromScene) {
+      var tr = $('tbody tr[data-t="' + t + '"]', fxT); if (!tr) return;
+      if (litT === t && !fromScene) { unlight(); return; }
+      litT = t; fxT.classList.add('focus'); $$('tbody tr', fxT).forEach(function (o) { o.classList.toggle('lit', o === tr); });
+      if (fxClear) fxClear.hidden = false;
+      var cells = $$('td.fd', tr), run = $('td.run', tr), g = window.gsap;
+      if (g && !reduceM) {
+        g.fromTo(cells, { scale: .55, rotateX: -80, opacity: .2 }, { scale: 1, rotateX: 0, opacity: 1, duration: .6, stagger: .09, ease: 'back.out(2.2)', clearProps: 'transform' });
+        var target = parseFloat(run.textContent), o = { v: 0 };
+        g.to(o, { v: target, duration: .9, delay: .15, ease: 'power2.out', onUpdate: function () { run.textContent = (o.v >= 0 ? '+' : '') + o.v.toFixed(1); } });
+      }
+      var rank = $$('tbody tr', fxT).indexOf(tr) + 1;
+      toast(tr.querySelector('th').textContent + ': ' + (rank === 1 ? 'the easiest run of all' : rank <= 5 ? 'a top five run' : rank > $$('tbody tr', fxT).length - 5 ? 'one of the toughest runs' : 'run ranked ' + rank));
+      if (!fromScene) window.dispatchEvent(new CustomEvent('ffg:team', { detail: { t: t } }));
+    };
+    var unlight = function () { litT = ''; fxT.classList.remove('focus'); $$('tbody tr', fxT).forEach(function (o) { o.classList.remove('lit'); }); if (fxClear) fxClear.hidden = true; window.dispatchEvent(new CustomEvent('ffg:team', { detail: { t: '' } })); };
+    fxT.addEventListener('click', function (e) { var tr = e.target.closest('tbody tr[data-t]'); if (tr) light(tr.getAttribute('data-t')); });
+    if (fxBest) fxBest.addEventListener('click', function () { var t = fxBest.getAttribute('data-t'), tr = $('tbody tr[data-t="' + t + '"]', fxT); light(t); if (tr) tr.scrollIntoView({ behavior: reduceM ? 'auto' : 'smooth', block: 'center' }); burstAt(fxBest, 30); });
+    if (fxClear) fxClear.addEventListener('click', unlight);
+    window.addEventListener('ffg:team-scene', function (e) { light(e.detail.t, true); });
   }
 
   /* ---------- Captain Clash ---------- */
