@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -30,6 +30,12 @@ jobs:
           GA_ID: ${{ vars.GA_ID }}
           GSC_TOKEN: ${{ vars.GSC_TOKEN }}
         run: python build.py
+      - name: Save Captain Clash state
+        run: |
+          git config user.name "ffg-builder"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state/clashes.json
+          git diff --cached --quiet || (git commit -m "Update Captain Clash state [skip ci]" && git push)
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

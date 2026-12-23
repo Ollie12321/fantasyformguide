@@ -1,0 +1,71 @@
+{
+ "gws": [
+  {
+   "gw": 17,
+   "deadline": "2026-12-26T11:00:00Z",
+   "pairs": [
+    {
+     "a": {
+      "id": 115,
+      "name": "De Cuyper",
+      "team": "BHA",
+      "pos": "DEF",
+      "proj": 5.3,
+      "own": 55.0,
+      "price": 58
+     },
+     "b": {
+      "id": 426,
+      "name": "B.Fernandes",
+      "team": "MUN",
+      "pos": "MID",
+      "proj": 5.13,
+      "own": 20.3,
+      "price": 117
+     }
+    },
+    {
+     "a": {
+      "id": 124,
+      "name": "Gro\u00df",
+      "team": "BHA",
+      "pos": "MID",
+      "proj": 5.16,
+      "own": 49.9,
+      "price": 64
+     },
+     "b": {
+      "id": 411,
+      "name": "Haaland",
+      "team": "MCI",
+      "pos": "FWD",
+      "proj": 5.11,
+      "own": 78.8,
+      "price": 159
+     }
+    },
+    {
+     "a": {
+      "id": 480,
+      "name": "Gibbs-White",
+      "team": "NFO",
+      "pos": "MID",
+      "proj": 5.08,
+      "own": 15.0,
+      "price": 80
+     },
+     "b": {
+      "id": 249,
+      "name": "Barry",
+      "team": "EVE",
+      "pos": "FWD",
+      "proj": 4.9,
+      "own": 11.4,
+      "price": 57
+     }
+    }
+   ],
+   "results": null
+  }
+ ]
+}

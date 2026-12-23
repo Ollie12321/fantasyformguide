@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Fantasy Form Guide: static site builder.
 
-Pulls the public FPL data, runs a simple expected-points model and writes
-the site to ./site. No third-party packages needed.
+Pulls the public FPL data, runs an expected-points model, keeps the
+Captain Clash game state in state/clashes.json and writes the site to ./site.
+No third-party packages needed.
 
 Usage:  python3 build.py            (fetches live data)
         python3 build.py --cache    (reuses data/*.json if present)
@@ -11,41 +12,45 @@ import html
 import json
 import math
 import os
+import random
 import shutil
 import sys
 import urllib.request
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(ROOT, "site")
 DATA = os.path.join(ROOT, "data")
+STATE = os.path.join(ROOT, "state", "clashes.json")
 SITE_URL = "https://fantasyformguide.com"
 SITE_NAME = "Fantasy Form Guide"
 CONTACT_EMAIL = "hello@fantasyformguide.com"
-GA_ID = os.environ.get("GA_ID", "")  # e.g. G-XXXXXXX; analytics only loads after consent
-GSC_TOKEN = os.environ.get("GSC_TOKEN", "")  # optional Search Console meta verification
+GA_ID = os.environ.get("GA_ID", "")
+GSC_TOKEN = os.environ.get("GSC_TOKEN", "")
+UK = ZoneInfo("Europe/London")
 
 API = "https://fantasy.premierleague.com/api/"
 POS = {1: "GK", 2: "DEF", 3: "MID", 4: "FWD"}
+POS_LONG = {"GK": "Goalkeepers", "DEF": "Defenders", "MID": "Midfielders", "FWD": "Forwards"}
 GOAL_PTS = {1: 10, 2: 6, 3: 5, 4: 4}
 CS_PTS = {1: 4, 2: 4, 3: 1, 4: 0}
-HOME_ADV = 1.10
-AWAY_ADV = 0.90
-MIN_MINUTES = 360  # ignore players with too little game time for picks
+HOME_ADV, AWAY_ADV = 1.10, 0.90
+MIN_MINUTES = 360
 
 
-# ---------------------------------------------------------------- data
+# ================================================================ data
 def fetch(name, cache):
     os.makedirs(DATA, exist_ok=True)
     path = os.path.join(DATA, name.strip("/").replace("/", "_") + ".json")
     if cache and os.path.exists(path):
-        with open(path) as f:
-            return json.load(f)
+        with open(path) as fh:
+            return json.load(fh)
     req = urllib.request.Request(API + name, headers={"User-Agent": "Mozilla/5.0 (fantasyformguide.com builder)"})
     with urllib.request.urlopen(req, timeout=60) as r:
         data = json.load(r)
-    with open(path, "w") as f:
-        json.dump(data, f)
+    with open(path, "w") as fh:
+        json.dump(data, fh)
     return data
 
 
@@ -56,9 +61,8 @@ def f(x):
         return 0.0
 
 
-# ---------------------------------------------------------------- model
+# ================================================================ model
 def team_ratings(boot, fixtures):
-    """Attack/defence ratings per team: goals-per-game scale, blending season xG with recent goals."""
     teams = {t["id"]: t for t in boot["teams"]}
     played = {tid: [] for tid in teams}
     for fx in fixtures:
@@ -66,17 +70,13 @@ def team_ratings(boot, fixtures):
             played[fx["team_h"]].append((fx["kickoff_time"], fx["team_h_score"], fx["team_a_score"]))
             played[fx["team_a"]].append((fx["kickoff_time"], fx["team_a_score"], fx["team_h_score"]))
     games = {tid: max(1, len(v)) for tid, v in played.items()}
-
     xg_for = {tid: 0.0 for tid in teams}
-    xga90 = {}
-    best_mins = {}
+    xga90, best_mins = {}, {}
     for p in boot["elements"]:
         xg_for[p["team"]] += f(p["expected_goals"])
-        # the player with most minutes gives the cleanest team xG-against per 90
         if p["minutes"] > best_mins.get(p["team"], 0):
             best_mins[p["team"]] = p["minutes"]
             xga90[p["team"]] = f(p["expected_goals_conceded_per_90"])
-
     att, dfn = {}, {}
     for tid in teams:
         recent = sorted(played[tid])[-6:]
@@ -89,13 +89,10 @@ def team_ratings(boot, fixtures):
 
 
 def fixture_lambda(team, opp, home, att, dfn, avg):
-    """Expected goals for `team` against `opp`."""
-    lam = att[team] * dfn[opp] / avg
-    return lam * (HOME_ADV if home else AWAY_ADV)
+    return att[team] * dfn[opp] / avg * (HOME_ADV if home else AWAY_ADV)
 
 
 def upcoming(fixtures, gw):
-    """{team_id: [(opp, is_home), ...]} for one gameweek (handles blanks and doubles)."""
     out = {}
     for fx in fixtures:
         if fx["event"] == gw:
@@ -105,62 +102,105 @@ def upcoming(fixtures, gw):
 
 
 def project_player(p, fx_list, att, dfn, avg, games):
-    """Expected FPL points for one player over a list of fixtures."""
     pos = p["element_type"]
     g = games[p["team"]]
-    starts = p.get("starts") or 0
-    start_p = min(1.0, starts / g) if g else 0.0
+    start_p = min(1.0, (p.get("starts") or 0) / g) if g else 0.0
     mins_factor = min(1.0, p["minutes"] / (g * 90)) if g else 0.0
     chance = p["chance_of_playing_next_round"]
     if chance is None:
         chance = 0 if p["status"] in ("i", "s", "u", "n") else 100
     avail = chance / 100.0
     xg90, xa90 = f(p["expected_goals_per_90"]), f(p["expected_assists_per_90"])
-    if p["minutes"] >= 450:  # blend in real output so proven finishers get credit (70% xG, 30% actual)
+    if p["minutes"] >= 450:  # 70% xG, 30% real output, so proven finishers get credit
         n90 = p["minutes"] / 90
         xg90 = 0.7 * xg90 + 0.3 * (p["goals_scored"] / n90)
         xa90 = 0.7 * xa90 + 0.3 * (p["assists"] / n90)
     dc90 = f(p.get("defensive_contribution_per_90"))
     saves90 = f(p.get("saves_per_90"))
-
     total = 0.0
     for opp, home in fx_list:
         lam_for = fixture_lambda(p["team"], opp, home, att, dfn, avg)
         lam_against = fixture_lambda(opp, p["team"], not home, att, dfn, avg)
         att_mult = lam_for / att[p["team"]] if att[p["team"]] else 1.0
         cs_prob = math.exp(-lam_against)
-        pts = 2 * start_p + 0.6 * (1 - start_p) * mins_factor  # appearance points
+        pts = 2 * start_p + 0.6 * (1 - start_p) * mins_factor
         pts += xg90 * mins_factor * att_mult * GOAL_PTS[pos]
         pts += xa90 * mins_factor * att_mult * 3
         pts += CS_PTS[pos] * cs_prob * start_p
         if pos in (1, 2):
-            pts -= 0.5 * lam_against * start_p  # -1 per 2 goals conceded
+            pts -= 0.5 * lam_against * start_p
         if pos == 1:
             pts += saves90 / 3 * start_p * (dfn[p["team"]] / avg)
         if pos == 2:
             pts += 2 * max(0.0, min(0.85, (dc90 - 6) / 8)) * start_p
         if pos in (3, 4):
             pts += 2 * max(0.0, min(0.85, (dc90 - 8) / 8)) * start_p
-        pts += 0.5 * (xg90 + xa90) * mins_factor * att_mult  # rough bonus allowance
+        pts += 0.5 * (xg90 + xa90) * mins_factor * att_mult
         total += pts
     return total * avail
 
 
-# ---------------------------------------------------------------- html helpers
+# ================================================================ captain clash state
+def update_clashes(events, players, pool, gw, deadline_iso, cache):
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    state = {"gws": []}
+    if os.path.exists(STATE):
+        with open(STATE) as fh:
+            state = json.load(fh)
+    have = {g["gw"] for g in state["gws"]}
+
+    if gw not in have:
+        # three close head-to-heads between well-known players with similar projections
+        known = [p for p in pool if p["own"] >= 3][:14]
+        known.sort(key=lambda p: -p["proj"])
+        pairs, used = [], set()
+        for i, a in enumerate(known):
+            if a["id"] in used:
+                continue
+            for b in known[i + 1:]:
+                if b["id"] not in used and b["team"] != a["team"]:
+                    pairs.append({"a": slim(a), "b": slim(b)})
+                    used |= {a["id"], b["id"]}
+                    break
+            if len(pairs) == 3:
+                break
+        state["gws"].append({"gw": gw, "deadline": deadline_iso, "pairs": pairs, "results": None})
+
+    finished = {e["id"] for e in events if e["finished"]}
+    for g in state["gws"]:
+        if g["results"] is None and g["gw"] in finished:
+            live = fetch(f"event/{g['gw']}/live/", cache)
+            pts = {e["id"]: e["stats"]["total_points"] for e in live["elements"]}
+            ids = [p[k]["id"] for p in g["pairs"] for k in ("a", "b")]
+            g["results"] = {str(i): pts.get(i, 0) for i in ids}
+    state["gws"].sort(key=lambda g: g["gw"])
+    with open(STATE, "w") as fh:
+        json.dump(state, fh, indent=1)
+    return state
+
+
+def slim(p):
+    return {"id": p["id"], "name": p["name"], "team": p["team"], "pos": p["pos"], "proj": p["proj"], "own": p["own"], "price": p["price"]}
+
+
+# ================================================================ html
 def esc(s):
     return html.escape(str(s), quote=True)
 
 
 NAV = [
     ("/", "This week"),
+    ("/captain-clash/", "Captain Clash"),
+    ("/guess/", "Guess the Player"),
     ("/captains/", "Captains"),
-    ("/players/", "Player projections"),
-    ("/fixtures/", "Fixture planner"),
+    ("/players/", "Projections"),
+    ("/fixtures/", "Fixtures"),
     ("/fantasy-sites/", "Fantasy sites"),
 ]
+TICKER = ""
 
 
-def page(path, title, desc, body, h1=None, updated=None):
+def page(path, title, desc, body, bodyclass=""):
     nav = "".join(
         f'<a href="{href}"{" aria-current=\"page\"" if href == path else ""}>{esc(label)}</a>' for href, label in NAV
     )
@@ -174,7 +214,6 @@ gtag('js',new Date());gtag('config','{GA_ID}');
 </script>
 <script async src="https://www.googletagmanager.com/gtag/js?id={GA_ID}"></script>"""
     gsc = f'<meta name="google-site-verification" content="{esc(GSC_TOKEN)}">' if GSC_TOKEN else ""
-    upd = f'<p class="updated">Updated {esc(updated)}</p>' if updated else ""
     canonical = SITE_URL + path
     return f"""<!DOCTYPE html>
 <html lang="en-GB">
@@ -189,73 +228,85 @@ gtag('js',new Date());gtag('config','{GA_ID}');
 <meta property="og:url" content="{canonical}">
 <meta property="og:site_name" content="{SITE_NAME}">
 <meta property="og:type" content="website">
-<meta name="theme-color" content="#10231c">
+<meta name="theme-color" content="#07100c">
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;900&family=Doto:wght@700;900&family=Schibsted+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/style.css">
 {gsc}
 {ga}
 </head>
-<body>
-<header class="site-header">
-  <div class="wrap header-inner">
-    <a class="brand" href="/"><span class="mark" aria-hidden="true">F</span>Fantasy Form Guide</a>
-    <button class="nav-toggle" aria-expanded="false" aria-controls="nav">Menu</button>
+<body class="{bodyclass}">
+<div class="ticker" aria-label="Latest"><div class="ticker-track">{TICKER}</div></div>
+<header class="top">
+  <div class="shell top-in">
+    <a class="logo" href="/"><span class="logo-mark">FFG</span><span class="logo-word">Fantasy<b>Form</b>Guide</span></a>
+    <button class="burger" aria-expanded="false" aria-controls="nav"><span></span><span></span><span></span><em>Menu</em></button>
     <nav id="nav">{nav}</nav>
   </div>
 </header>
-<main class="wrap">
-<h1>{esc(h1 or title)}</h1>
-{upd}
+<main class="shell">
 {body}
 </main>
-<footer class="site-footer">
-  <div class="wrap footer-inner">
+<footer class="foot">
+  <div class="shell foot-in">
     <div>
-      <p class="brand-small">Fantasy Form Guide</p>
-      <p>Data-led fantasy sports picks. Projections come from our own model using public data and are estimates, not guarantees.</p>
-      <p class="small">Not affiliated with the Premier League or Fantasy Premier League. Club and player names are used for information only.</p>
+      <p class="logo-word big">Fantasy<b>Form</b>Guide</p>
+      <p>Data-led fantasy football. Projections come from our own model using public data. They are estimates, not promises.</p>
+      <p class="fine">Not affiliated with the Premier League or Fantasy Premier League. Club and player names are used for information only.</p>
     </div>
-    <div class="footer-links">
-      <a href="/about/">About and method</a>
-      <a href="/contact/">Contact</a>
-      <a href="/privacy/">Privacy and cookies</a>
-      <a href="/safer-gambling/">Safer gambling</a>
+    <div class="foot-links">
+      <a href="/about/">About and method</a><a href="/contact/">Contact</a><a href="/privacy/">Privacy and cookies</a><a href="/safer-gambling/">Safer gambling</a>
     </div>
   </div>
 </footer>
 <div id="consent" class="consent" hidden>
-  <p>We use analytics cookies to see which pages are useful. No ads, no selling data. <a href="/privacy/">More</a></p>
-  <div><button data-consent="no" class="btn ghost">No thanks</button><button data-consent="yes" class="btn">Accept</button></div>
+  <p>Analytics cookies help us see which pages people use. No ads, no selling data. <a href="/privacy/">Details</a></p>
+  <div><button data-consent="no" class="chip">No thanks</button><button data-consent="yes" class="chip on">Accept</button></div>
 </div>
+<canvas id="fx" aria-hidden="true"></canvas>
 <script src="/static/app.js" defer></script>
 </body>
 </html>
 """
 
 
-def fmt_price(now_cost):
-    return f"£{now_cost / 10:.1f}m"
+def price(c):
+    return f"£{c / 10:.1f}m"
 
 
 def fixture_label(fx_list, teams):
     if not fx_list:
-        return '<span class="blank">Blank</span>'
+        return "Blank"
     return ", ".join(f"{teams[o]['short_name']} ({'H' if h else 'A'})" for o, h in fx_list)
 
 
-def deadline_text(event):
-    dt = datetime.fromisoformat(event["deadline_time"].replace("Z", "+00:00"))
-    # UK time: GMT in winter, BST late March to late October
-    from zoneinfo import ZoneInfo
-
-    uk = dt.astimezone(ZoneInfo("Europe/London"))
-    return uk.strftime("%A %-d %B, %H:%M"), event["deadline_time"]
+def page_head(kicker, title, lede, updated=None):
+    upd = f'<span class="stamp">Updated {esc(updated)}</span>' if updated else ""
+    return f"""<section class="phead"><p class="kicker">{esc(kicker)}</p><h1>{title}</h1><p class="lede">{lede}</p>{upd}</section>"""
 
 
-# ---------------------------------------------------------------- build
+def flip_clock(iso):
+    blocks = "".join(f'<span class="flip-b"><b data-u="{u}">--</b><i>{lab}</i></span>' for u, lab in (("d", "days"), ("h", "hrs"), ("m", "mins"), ("s", "secs")))
+    return f'<div class="flip" data-deadline="{iso}">{blocks}</div>'
+
+
+def board(items, metric_key="proj", fmt=lambda v: f"{v:.1f}", label="pts", cls=""):
+    if not items:
+        return ""
+    top = max(p[metric_key] for p in items) or 1
+    rows = "".join(
+        f"""<li style="--w:{max(6, p[metric_key] / top * 100):.0f}%"><span class="rk">{i + 1:02d}</span>
+<span class="nm"><b>{esc(p['name'])}</b><small>{esc(p['team'])} · {p['pos']} · {price(p['price'])} · {esc(p['fx'])}</small></span>
+<span class="bar"><span></span></span><span class="val">{fmt(p[metric_key])}<small>{label}</small></span></li>"""
+        for i, p in enumerate(items)
+    )
+    return f'<ol class="board {cls}">{rows}</ol>'
+
+
+# ================================================================ build
 def build(cache=False):
+    global TICKER
     boot = fetch("bootstrap-static/", cache)
     fixtures = fetch("fixtures/", cache)
     teams = {t["id"]: t for t in boot["teams"]}
@@ -263,7 +314,6 @@ def build(cache=False):
     nxt = next((e for e in events if e["is_next"]), None) or next(e for e in events if not e["finished"])
     gw = nxt["id"]
     att, dfn, avg, games = team_ratings(boot, fixtures)
-
     future_gws = [e["id"] for e in events if e["id"] >= gw][:6]
     fx_by_gw = {g: upcoming(fixtures, g) for g in future_gws}
 
@@ -272,255 +322,299 @@ def build(cache=False):
         if p.get("removed") or not p.get("can_select", True):
             continue
         proj = project_player(p, fx_by_gw[gw].get(p["team"], []), att, dfn, avg, games)
-        proj6 = sum(
-            project_player(p, fx_by_gw[g].get(p["team"], []), att, dfn, avg, games) for g in future_gws
-        )
-        players.append(
-            {
-                "id": p["id"],
-                "name": p["web_name"],
-                "team": teams[p["team"]]["short_name"],
-                "team_name": teams[p["team"]]["name"],
-                "pos": POS[p["element_type"]],
-                "price": p["now_cost"],
-                "own": f(p["selected_by_percent"]),
-                "form": f(p["form"]),
-                "pts": p["total_points"],
-                "mins": p["minutes"],
-                "xgi90": f(p["expected_goal_involvements_per_90"]),
-                "proj": round(proj, 2),
-                "proj6": round(proj6, 1),
-                "fx": fixture_label(fx_by_gw[gw].get(p["team"], []), teams),
-                "news": p.get("news") or "",
-                "chance": p["chance_of_playing_next_round"],
-            }
-        )
-    pool = [p for p in players if p["mins"] >= MIN_MINUTES and p["proj"] > 0]
-    pool.sort(key=lambda p: -p["proj"])
-    deadline, deadline_iso = deadline_text(nxt)
-    stamp = datetime.now(timezone.utc).astimezone().strftime("%-d %B %Y, %H:%M")
+        proj6 = sum(project_player(p, fx_by_gw[g].get(p["team"], []), att, dfn, avg, games) for g in future_gws)
+        players.append({
+            "id": p["id"], "name": p["web_name"], "team": teams[p["team"]]["short_name"], "tid": p["team"],
+            "pos": POS[p["element_type"]], "price": p["now_cost"], "own": f(p["selected_by_percent"]),
+            "form": f(p["form"]), "ppg": f(p["points_per_game"]), "pts": p["total_points"], "mins": p["minutes"],
+            "goals": p["goals_scored"], "assists": p["assists"], "xgi90": f(p["expected_goal_involvements_per_90"]),
+            "proj": round(proj, 2), "proj6": round(proj6, 1), "fx": fixture_label(fx_by_gw[gw].get(p["team"], []), teams),
+            "news": p.get("news") or "", "chance": p["chance_of_playing_next_round"], "rise": p.get("cost_change_event", 0),
+        })
+    pool = sorted([p for p in players if p["mins"] >= MIN_MINUTES and p["proj"] > 0], key=lambda p: -p["proj"])
+    deadline_uk = datetime.fromisoformat(nxt["deadline_time"].replace("Z", "+00:00")).astimezone(UK)
+    deadline_txt = deadline_uk.strftime("%A %-d %B, %H:%M")
+    stamp = datetime.now(timezone.utc).astimezone(UK).strftime("%-d %B %Y, %H:%M")
+
+    clashes = update_clashes(events, players, pool, gw, nxt["deadline_time"], cache)
+
+    # ---- ticker
+    items = [f"GW{gw} DEADLINE {deadline_uk.strftime('%a %-d %b %H:%M').upper()}"]
+    items += [f"CAPTAIN #{i + 1} {p['name'].upper()} {p['proj']:.1f}" for i, p in enumerate(pool[:3])]
+    doubts = sorted([p for p in players if p["own"] >= 8 and p["news"] and (p["chance"] or 0) < 100], key=lambda p: -p["own"])[:4]
+    items += [f"{p['name'].upper()} {p['chance']}% · {p['news'][:48].upper()}" for p in doubts]
+    risers = sorted([p for p in players if p["rise"] > 0], key=lambda p: -p["own"])[:3]
+    items += [f"PRICE RISE {p['name'].upper()} {price(p['price'])}" for p in risers]
+    diff = next((p for p in pool if p["own"] < 3), None)
+    if diff:
+        items.append(f"DIFFERENTIAL {diff['name'].upper()} {diff['own']:.1f}% OWNED")
+    seq = "".join(f"<span>{esc(t)}</span>" for t in items)
+    TICKER = seq + seq  # doubled for a seamless loop
 
     if os.path.exists(OUT):
         shutil.rmtree(OUT)
     os.makedirs(OUT)
     shutil.copytree(os.path.join(ROOT, "static"), os.path.join(OUT, "static"))
-
-    pages = {}
+    pages = []
 
     def write(path, content):
-        full = os.path.join(OUT, path.strip("/"), "index.html") if path != "/404.html" else os.path.join(OUT, "404.html")
+        full = os.path.join(OUT, "404.html") if path == "/404.html" else os.path.join(OUT, path.strip("/"), "index.html")
         os.makedirs(os.path.dirname(full), exist_ok=True)
         with open(full, "w") as fh:
             fh.write(content)
         if path != "/404.html":
-            pages[path] = True
-
-    def row(p, rank=None, extra=""):
-        news = f'<span class="flag" title="{esc(p["news"])}">{esc(p["chance"])}%</span>' if p["news"] and p["chance"] is not None else ""
-        r = f"<td class='num'>{rank}</td>" if rank else ""
-        return (
-            f"<tr>{r}<td><strong>{esc(p['name'])}</strong> {news}<span class='sub'>{esc(p['team'])} · {p['pos']}</span></td>"
-            f"<td>{p['fx']}</td><td class='num'>{fmt_price(p['price'])}</td><td class='num'>{p['own']:.1f}%</td>"
-            f"<td class='num strong'>{p['proj']:.1f}</td>{extra}</tr>"
-        )
-
-    head = "<tr><th class='num'>#</th><th>Player</th><th>Fixture</th><th class='num'>Price</th><th class='num'>Owned</th><th class='num'>Proj. pts</th></tr>"
+            pages.append(path)
 
     # ---- home
-    captains = pool[:5]
-    by_pos = {pos: [p for p in pool if p["pos"] == pos][:3] for pos in ("GK", "DEF", "MID", "FWD")}
-    diffs = [p for p in pool if p["own"] < 5][:5]
+    hot = sorted([p for p in pool if p["mins"] >= 600 and p["form"] > 0], key=lambda p: -(p["form"] - p["ppg"]))[:4]
+    cold = sorted([p for p in players if p["mins"] >= 600 and p["own"] >= 10], key=lambda p: (p["form"] - p["ppg"]))[:4]
+    diffs = [p for p in pool if p["own"] < 5][:6]
     value = sorted([p for p in pool if p["proj"] >= 3], key=lambda p: -p["proj"] / (p["price"] / 10))[:5]
+    for p in value:
+        p["vpm"] = p["proj"] / (p["price"] / 10)
+    by_pos = {k: [p for p in pool if p["pos"] == k][:3] for k in ("GK", "DEF", "MID", "FWD")}
 
-    def card_list(items, metric=lambda p: f"{p['proj']:.1f} pts"):
-        lis = "".join(
-            f"<li><span><strong>{esc(p['name'])}</strong><span class='sub'>{esc(p['team'])} · {p['pos']} · {fmt_price(p['price'])} · {p['fx']}</span></span><span class='metric'>{metric(p)}</span></li>"
+    def form_tiles(items, kind):
+        return "".join(
+            f"""<div class="tile {kind}"><span class="tile-k">{'+' if kind == 'hot' else ''}{p['form'] - p['ppg']:.1f}</span>
+<b>{esc(p['name'])}</b><small>{esc(p['team'])} · form {p['form']:.1f} vs {p['ppg']:.1f} avg</small></div>"""
             for p in items
         )
-        return f"<ol class='pick-list'>{lis}</ol>"
 
-    pos_names = {"GK": "Goalkeepers", "DEF": "Defenders", "MID": "Midfielders", "FWD": "Forwards"}
-    pos_cards = "".join(
-        f"<section class='card'><h3>{pos_names[k]}</h3>{card_list(v)}</section>" for k, v in by_pos.items()
+    def wild_cards(items):
+        return "".join(
+            f"""<article class="wc" tabindex="0"><div class="wc-in"><div class="wc-front"><span class="wc-own">{p['own']:.1f}%</span><span class="wc-lbl">owned</span>
+<b>{esc(p['name'])}</b><small>{esc(p['team'])} · {p['pos']} · {price(p['price'])}</small><span class="wc-tap">tap to flip</span></div>
+<div class="wc-back"><span class="wc-big">{p['proj']:.1f}</span><span class="wc-lbl">projected pts</span><small>{esc(p['fx'])}<br>xGI/90 {p['xgi90']:.2f} · form {p['form']:.1f}</small></div></div></article>"""
+            for p in items
+        )
+
+    # easiest runs teaser
+    runs = []
+    for tid, t in teams.items():
+        s = 0.0
+        for g in future_gws:
+            for opp, home in fx_by_gw[g].get(tid, []):
+                s += fixture_lambda(tid, opp, home, att, dfn, avg) - fixture_lambda(opp, tid, not home, att, dfn, avg)
+        runs.append((s, t["name"]))
+    runs.sort(reverse=True)
+    run_rows = "".join(f'<li><span>{esc(n)}</span><b>{s:+.1f}</b></li>' for s, n in runs[:5])
+
+    cur = clashes["gws"][-1]
+    clash_teaser = "".join(
+        f'<div class="vs-mini"><b>{esc(pr["a"]["name"])}</b><i>vs</i><b>{esc(pr["b"]["name"])}</b></div>' for pr in cur["pairs"]
     )
+
     body = f"""
 <section class="hero">
-  <p class="eyebrow">FPL Gameweek {gw}</p>
-  <p class="lede">The players our model expects to score most this gameweek, built from expected goals, expected assists, minutes and fixture strength.</p>
-  <p class="deadline">Deadline: <strong>{esc(deadline)}</strong> <span class="countdown" data-deadline="{deadline_iso}"></span></p>
+  <div class="hero-l">
+    <p class="kicker">FPL · Gameweek {gw}</p>
+    <h1 class="mega">Gameweek {gw}<br><em>form guide</em></h1>
+    <p class="lede">Who to captain, who to sign and who nobody else has spotted. Every number comes from expected goals, minutes and fixture strength, rebuilt twice a day.</p>
+    <p class="dl-label">Deadline · {esc(deadline_txt)}</p>
+    {flip_clock(nxt['deadline_time'])}
+    <div class="cta-row"><a class="btn hot" href="/captain-clash/">Play Captain Clash</a><a class="btn ghost" href="/guess/">Today's player puzzle</a></div>
+  </div>
+  <div class="hero-r panel">
+    <div class="panel-h"><h2>Captain board</h2><a href="/captains/">Top 25 →</a></div>
+    {board(pool[:6], cls="big")}
+    <span class="stamp">Updated {esc(stamp)}</span>
+  </div>
 </section>
-<div class="grid two">
-  <section class="card feature">
-    <h2>Top captain picks</h2>
-    {card_list(captains)}
-    <a class="more" href="/captains/">All captain rankings</a>
-  </section>
-  <section class="card">
-    <h2>Differentials</h2>
-    <p class="note">Strong projections, owned by under 5% of managers.</p>
-    {card_list(diffs, lambda p: f"{p['own']:.1f}% owned")}
-  </section>
-</div>
-<h2 class="section-title">Best picks by position</h2>
-<div class="grid four">{pos_cards}</div>
-<div class="grid two">
-  <section class="card">
-    <h2>Best value</h2>
-    <p class="note">Projected points per £1m, minimum 3 projected points.</p>
-    {card_list(value, lambda p: f"{p['proj'] / (p['price'] / 10):.2f} per £m")}
-  </section>
-  <section class="card">
-    <h2>Plan ahead</h2>
-    <p>See which teams have the kindest run of fixtures over the next six gameweeks, rated by our own attack and defence model rather than a fixed table.</p>
-    <a class="btn" href="/fixtures/">Open the fixture planner</a>
-    <p class="note" style="margin-top:1rem">Weekly picks by email are coming soon.</p>
-  </section>
-</div>
+
+<section class="band">
+  <div class="band-h"><h2>Wildcards</h2><p>Big projections, tiny ownership. Tap a card to flip it.</p></div>
+  <div class="wc-row">{wild_cards(diffs)}</div>
+</section>
+
+<section class="split">
+  <div class="panel">
+    <div class="panel-h"><h2><span class="dot hot"></span>On fire</h2></div>
+    <div class="tiles">{form_tiles(hot, 'hot')}</div>
+  </div>
+  <div class="panel">
+    <div class="panel-h"><h2><span class="dot cold"></span>Gone cold</h2></div>
+    <div class="tiles">{form_tiles(cold, 'cold')}</div>
+  </div>
+</section>
+
+<section class="clash-band">
+  <div><p class="kicker">Game · free</p><h2>Captain Clash</h2><p>Three head-to-heads for Gameweek {gw}. Call who outscores who, keep your streak alive, share your card.</p>
+  <a class="btn hot" href="/captain-clash/">Make your calls</a></div>
+  <div class="vs-stack">{clash_teaser}</div>
+</section>
+
+<h2 class="sec">Best by position</h2>
+<section class="quad">{''.join(f'<div class="panel"><div class="panel-h"><h3>{POS_LONG[k]}</h3></div>{board(v)}</div>' for k, v in by_pos.items())}</section>
+
+<section class="split">
+  <div class="panel">
+    <div class="panel-h"><h2>Best value</h2><span class="muted">pts per £1m</span></div>
+    {board(value, 'vpm', lambda v: f'{v:.2f}', '/£m')}
+  </div>
+  <div class="panel">
+    <div class="panel-h"><h2>Kindest fixture runs</h2><a href="/fixtures/">Planner →</a></div>
+    <ol class="runs">{run_rows}</ol>
+    <p class="muted">Expected goal difference over the next six gameweeks.</p>
+  </div>
+</section>
 """
     write("/", page("/", f"FPL Gameweek {gw} Picks, Captains and Differentials | {SITE_NAME}",
-                    f"Data-led FPL picks for Gameweek {gw}: top captains, differentials, best value players and picks by position, updated daily.",
-                    body, h1=f"Gameweek {gw} form guide", updated=stamp))
+                    f"Data-led FPL picks for Gameweek {gw}: captain board, differentials, form, value picks and fixture runs, updated twice a day.",
+                    body, "home"))
 
     # ---- captains
-    rows = "".join(row(p, i + 1) for i, p in enumerate(pool[:25]))
-    body = f"""<p class="lede">Every available player ranked by projected points for Gameweek {gw}. Double gameweek players get both fixtures counted.</p>
-<div class="table-wrap"><table class="data">{head}{rows}</table></div>
-<p class="note">Projected points are an estimate from our model, not a guarantee. A % flag means the player is a doubt; hover for the news.</p>"""
+    rows = "".join(
+        f"""<tr><td class="rk">{i + 1:02d}</td><td><b>{esc(p['name'])}</b>{f'<span class="doubt" title="{esc(p["news"])}">{p["chance"]}%</span>' if p['news'] and p['chance'] is not None else ''}<small>{esc(p['team'])} · {p['pos']}</small></td>
+<td>{esc(p['fx'])}</td><td class="n">{price(p['price'])}</td><td class="n">{p['own']:.1f}%</td><td class="n meter" style="--w:{p['proj'] / pool[0]['proj'] * 100:.0f}%"><span>{p['proj']:.1f}</span></td></tr>"""
+        for i, p in enumerate(pool[:25])
+    )
+    body = page_head(f"FPL · Gameweek {gw}", "Captain rankings",
+                     f"Every available player ranked by projected points for Gameweek {gw}. Doubles count both games.", stamp) + f"""
+<div class="tablebox"><table class="grid"><thead><tr><th>#</th><th>Player</th><th>Fixture</th><th class="n">Price</th><th class="n">Owned</th><th class="n">Proj.</th></tr></thead><tbody>{rows}</tbody></table></div>
+<p class="muted">Projections are model estimates. An orange % tag means a doubt: hover or tap it for the news.</p>"""
     write("/captains/", page("/captains/", f"FPL Gameweek {gw} Captain Picks: Top 25 Ranked | {SITE_NAME}",
-                             f"Who to captain in FPL Gameweek {gw}? The top 25 captain options ranked by projected points from expected goals, assists and fixtures.",
-                             body, h1=f"Gameweek {gw} captain rankings", updated=stamp))
+                             f"Who to captain in FPL Gameweek {gw}? The top 25 options ranked by projected points from expected goals, assists and fixtures.", body))
 
-    # ---- player projections (interactive table)
-    pdata = [
-        {k: p[k] for k in ("name", "team", "pos", "price", "own", "proj", "proj6", "form", "pts", "xgi90")}
-        | {"fx": html.unescape(p["fx"]).replace('<span class="blank">Blank</span>', "Blank")}
-        for p in sorted([p for p in players if p["mins"] >= 90], key=lambda p: -p["proj"])
-    ]
-    body = f"""<p class="lede">Projections for every Premier League player with game time this season. Filter by position and price, and sort by any column.</p>
+    # ---- projections
+    pdata = [{k: p[k] for k in ("name", "team", "pos", "price", "own", "proj", "proj6", "form", "pts", "xgi90", "fx")}
+             for p in sorted([p for p in players if p["mins"] >= 90], key=lambda p: -p["proj"])]
+    opts = "".join(f'<option value="{v}">£{v / 10:.1f}m</option>' for v in range(45, 150, 5))
+    body = page_head("Every player", "Projections", "Filter by position and price, search by name, sort by any column.", stamp) + f"""
 <div class="filters">
-  <label>Position <select id="f-pos"><option value="">All</option><option>GK</option><option>DEF</option><option>MID</option><option>FWD</option></select></label>
-  <label>Max price <select id="f-price"><option value="999">Any</option>{''.join(f'<option value="{v}">£{v/10:.1f}m</option>' for v in range(45, 150, 5))}</select></label>
-  <label>Search <input id="f-q" type="search" placeholder="Player or team"></label>
+ <div class="seg" id="f-pos"><button class="on" data-v="">All</button><button data-v="GK">GK</button><button data-v="DEF">DEF</button><button data-v="MID">MID</button><button data-v="FWD">FWD</button></div>
+ <label>Max price <select id="f-price"><option value="999">Any</option>{opts}</select></label>
+ <label class="grow">Search <input id="f-q" type="search" placeholder="Player or team"></label>
 </div>
-<div class="table-wrap"><table class="data sortable" id="ptable">
-<thead><tr><th data-k="name">Player</th><th data-k="fx">GW{gw}</th><th class="num" data-k="price">Price</th><th class="num" data-k="own">Owned</th><th class="num" data-k="form">Form</th><th class="num" data-k="xgi90">xGI/90</th><th class="num" data-k="pts">Season pts</th><th class="num" data-k="proj">GW{gw} proj.</th><th class="num" data-k="proj6">Next 6 proj.</th></tr></thead>
-<tbody></tbody></table></div>
+<div class="tablebox"><table class="grid sortable" id="ptable"><thead><tr><th data-k="name">Player</th><th data-k="fx">GW{gw}</th><th class="n" data-k="price">Price</th><th class="n" data-k="own">Owned</th><th class="n" data-k="form">Form</th><th class="n" data-k="xgi90">xGI/90</th><th class="n" data-k="pts">Pts</th><th class="n desc" data-k="proj">GW{gw}</th><th class="n" data-k="proj6">Next 6</th></tr></thead><tbody></tbody></table></div>
 <script id="pdata" type="application/json">{json.dumps(pdata, separators=(",", ":"))}</script>
-<p class="note">xGI/90 is expected goal involvements per 90 minutes. Next 6 adds up projections for the next six gameweeks.</p>"""
+<p class="muted">xGI/90 is expected goal involvements per 90 minutes. Next 6 adds up projections for the next six gameweeks.</p>"""
     write("/players/", page("/players/", f"FPL Player Projections and Expected Points, Gameweek {gw} | {SITE_NAME}",
-                            "Projected FPL points for every Premier League player this gameweek and the next six, with price, ownership, form and xGI filters.",
-                            body, h1="Player projections", updated=stamp))
+                            "Projected FPL points for every Premier League player this gameweek and the next six, with price, ownership, form and xGI filters.", body))
 
-    # ---- fixture planner
-    rows = []
+    # ---- fixtures
+    frows = []
     for tid, t in teams.items():
         cells, total = [], 0.0
         for g in future_gws:
             fl = fx_by_gw[g].get(tid, [])
             if not fl:
-                cells.append("<td class='fdr blank'>-</td>")
+                cells.append("<td class='fd f0'>blank</td>")
                 continue
             parts, score = [], 0.0
             for opp, home in fl:
-                lam_for = fixture_lambda(tid, opp, home, att, dfn, avg)
-                lam_against = fixture_lambda(opp, tid, not home, att, dfn, avg)
-                ease = lam_for - lam_against  # positive = good fixture
-                score += ease
-                parts.append(f"{teams[opp]['short_name']} {'H' if home else 'a'}")
+                score += fixture_lambda(tid, opp, home, att, dfn, avg) - fixture_lambda(opp, tid, not home, att, dfn, avg)
+                parts.append(f"{teams[opp]['short_name']}<i>{'H' if home else 'a'}</i>")
             total += score
             band = 1 if score > 0.8 else 2 if score > 0.25 else 3 if score > -0.25 else 4 if score > -0.8 else 5
-            cells.append(f"<td class='fdr d{band}' title='Expected goal difference {score:+.2f}'>{'<br>'.join(parts)}</td>")
-        rows.append((total, f"<tr><th scope='row'>{esc(t['name'])}</th>{''.join(cells)}<td class='num strong'>{total:+.1f}</td></tr>"))
-    rows.sort(key=lambda r: -r[0])
-    ghead = "".join(f"<th>GW{g}</th>" for g in future_gws)
-    body = f"""<p class="lede">Every team's next six fixtures, rated by expected goal difference from our attack and defence ratings. Teams are sorted from easiest run to hardest.</p>
-<div class="legend"><span class="fdr d1">Great</span><span class="fdr d2">Good</span><span class="fdr d3">Even</span><span class="fdr d4">Tough</span><span class="fdr d5">Very tough</span></div>
-<div class="table-wrap"><table class="data fixtures"><tr><th>Team</th>{ghead}<th class="num">Run</th></tr>{''.join(r for _, r in rows)}</table></div>
-<p class="note">Capital H means home, lower-case a means away. Run is the total expected goal difference across the six gameweeks. Ratings blend season-long expected goals with the last six results.</p>"""
+            cells.append(f"<td class='fd f{band}' title='Expected goal difference {score:+.2f}'>{'<br>'.join(parts)}</td>")
+        frows.append((total, f"<tr><th scope='row'>{esc(t['name'])}</th>{''.join(cells)}<td class='n run'>{total:+.1f}</td></tr>"))
+    frows.sort(key=lambda r: -r[0])
+    body = page_head("Next six gameweeks", "Fixture planner",
+                     "Every team's run rated by expected goal difference from our attack and defence ratings, easiest first.", stamp) + f"""
+<div class="legend"><span class="fd f1">Great</span><span class="fd f2">Good</span><span class="fd f3">Even</span><span class="fd f4">Tough</span><span class="fd f5">Brutal</span></div>
+<div class="tablebox"><table class="grid fixtures"><thead><tr><th>Team</th>{''.join(f'<th>GW{g}</th>' for g in future_gws)}<th class="n">Run</th></tr></thead><tbody>{''.join(r for _, r in frows)}</tbody></table></div>
+<p class="muted">H means home, a means away. Ratings blend season-long expected goals with the last six results.</p>"""
     write("/fixtures/", page("/fixtures/", f"FPL Fixture Planner: Next 6 Gameweeks Rated | {SITE_NAME}",
-                             "FPL fixture difficulty for every Premier League team over the next six gameweeks, rated by expected goal difference instead of a fixed table.",
-                             body, h1="Fixture planner", updated=stamp))
+                             "FPL fixture difficulty for every Premier League team over the next six gameweeks, rated by expected goal difference.", body))
 
-    # ---- fantasy sites (operator page; no affiliate links until programmes approve us)
-    body = """<p class="lede">An honest guide to the main fantasy football games UK players can join, free and paid.</p>
-<section class="card">
-<h2>Free to play</h2>
-<ul class="plain">
-<li><strong>Fantasy Premier League (FPL)</strong>: the official Premier League game. Free, with over ten million players, and the one our picks are built for.</li>
-<li><strong>FPL Draft</strong>: the official draft version, played in private leagues with friends. Each player can only be owned by one manager in your league.</li>
-<li><strong>UEFA Champions League Fantasy</strong>: the official Champions League game, with its own transfer and captain rules for the knockout rounds.</li>
-</ul>
-</section>
-<section class="card age-gate">
-<h2>Paid fantasy sites</h2>
-<p class="badge">18+ only</p>
-<p>Some fantasy sites charge an entry fee and pay cash prizes. In Great Britain these are licensed by the Gambling Commission, so treat them the same way you would any other paid game: set a budget, never chase losses, and only play with money you can afford to lose.</p>
+    # ---- captain clash
+    body = page_head("Free game · new every gameweek", "Captain Clash",
+                     "Three head-to-heads. Call which player scores more FPL points this gameweek. Get them right to build your streak.") + f"""
+<div id="clash" class="clash"></div>
+<section class="panel howto"><h2>How it works</h2><ol>
+<li>Pick one player in each clash before the deadline. Your calls lock when the deadline passes.</li>
+<li>When the gameweek finishes, the real FPL points land here and your calls are marked.</li>
+<li>Every correct call adds to your streak. A wrong one resets it. Ties count as correct.</li>
+<li>Your calls are saved in this browser, so use the same phone or laptop each week.</li></ol>
+<p class="muted">Just for fun: no entry fee, no prizes, no sign-up.</p></section>
+<script id="clashdata" type="application/json">{json.dumps(clashes, separators=(",", ":"))}</script>"""
+    write("/captain-clash/", page("/captain-clash/", f"Captain Clash: the Free FPL Head-to-Head Game | {SITE_NAME}",
+                                  f"Call three FPL head-to-heads for Gameweek {gw}, build your streak and share your card. Free, no sign-up.", body, "game"))
+
+    # ---- guess the player
+    gpool = sorted([p for p in players if p["mins"] >= 450], key=lambda p: p["name"])
+    targets = sorted([p for p in players if p["mins"] >= 900 and (p["own"] >= 2 or p["pts"] >= 60)], key=lambda p: p["id"])
+    random.Random(2026).shuffle(targets)
+    gdata = {
+        "start": "2026-12-23",
+        "players": [{"i": p["id"], "n": p["name"], "t": p["team"], "p": p["pos"], "c": p["price"], "g": p["goals"], "a": p["assists"], "o": p["own"], "s": p["pts"]} for p in gpool],
+        "targets": [p["id"] for p in targets],
+    }
+    body = page_head("Daily puzzle · new at midnight", "Guess the Player",
+                     "Name today's mystery Premier League player in six guesses. Each guess shows how close you are on team, position, price, goals, assists and ownership.") + f"""
+<div id="guess" class="guess"></div>
+<section class="panel howto"><h2>Reading the clues</h2><ul>
+<li><span class="k k-y">green</span> exact match · <span class="k k-c">amber</span> close · <span class="k k-n">grey</span> not close</li>
+<li>Arrows point towards the answer: ▲ means the mystery player's number is higher.</li>
+<li>Close means within £0.5m on price, 2 goals or assists, or 3 points of ownership %.</li></ul>
+<p class="muted">Stats are this season's FPL numbers, updated every morning.</p></section>
+<script id="guessdata" type="application/json">{json.dumps(gdata, separators=(",", ":"))}</script>"""
+    write("/guess/", page("/guess/", f"Guess the Player: Daily Premier League Puzzle | {SITE_NAME}",
+                          "A new mystery Premier League player every day. Six guesses, clues on team, position, price, goals, assists and ownership. Keep your streak going.", body, "game"))
+
+    # ---- fantasy sites
+    body = page_head("Where to play", "Fantasy football sites", "An honest guide to the fantasy games UK players can join, free and paid.") + """
+<section class="split">
+<div class="panel"><div class="panel-h"><h2>Free to play</h2></div><ul class="list">
+<li><b>Fantasy Premier League (FPL)</b>The official Premier League game. Free, over ten million players, and the one our picks are built for.</li>
+<li><b>FPL Draft</b>The official draft version for private leagues with friends. Each player can only be owned by one manager in your league.</li>
+<li><b>UEFA Champions League Fantasy</b>The official Champions League game, with its own transfer and captain rules for the knockout rounds.</li></ul></div>
+<div class="panel gate"><div class="panel-h"><h2>Paid fantasy sites</h2><span class="age">18+</span></div>
+<p>Some fantasy sites charge an entry fee and pay cash prizes. In Great Britain those are licensed by the Gambling Commission, so treat them like any paid game: set a budget, never chase losses, and only play with money you can afford to lose.</p>
 <p>Reviews of licensed paid fantasy sites are coming soon.</p>
-<p class="small">Help and support: <a href="https://www.begambleaware.org" rel="nofollow noopener" target="_blank">BeGambleAware.org</a> · National Gambling Helpline 0808 8020 133 (free, 24/7) · <a href="/safer-gambling/">Our safer gambling page</a></p>
+<p class="fine">Free help: <a href="https://www.begambleaware.org" rel="nofollow noopener" target="_blank">BeGambleAware.org</a> · National Gambling Helpline 0808 8020 133 (free, 24/7) · <a href="/safer-gambling/">Safer gambling</a></p></div>
 </section>"""
     write("/fantasy-sites/", page("/fantasy-sites/", f"Fantasy Football Sites UK: Free and Paid Games Compared | {SITE_NAME}",
-                                  "The main fantasy football games for UK players: free official games like FPL, FPL Draft and UCL Fantasy, plus paid fantasy sites (18+).",
-                                  body, h1="Fantasy football sites"))
+                                  "The main fantasy football games for UK players: free official games like FPL, FPL Draft and UCL Fantasy, plus paid fantasy sites (18+).", body))
 
     # ---- static pages
     write("/about/", page("/about/", f"About and Method | {SITE_NAME}",
-                          "How Fantasy Form Guide works: a data-led model built on expected goals, expected assists, minutes and fixture strength.",
-                          f"""<p class="lede">Fantasy Form Guide turns public football data into simple, honest fantasy picks. No hunches, no hype: just the numbers, explained.</p>
-<section class="card"><h2>How the projections work</h2>
-<ol class="plain">
-<li><strong>Team ratings.</strong> Each team gets an attack and a defence rating, blending season-long expected goals (70%) with the last six results (30%).</li>
-<li><strong>Fixture strength.</strong> For every match we estimate how many goals each side should score, with a small home advantage.</li>
-<li><strong>Player output.</strong> A player's expected goals and assists per 90 minutes (blended 70:30 with their actual goals and assists) are scaled up or down by how good the fixture is, then turned into FPL points using the official scoring for their position.</li>
-<li><strong>Minutes.</strong> Players who start most games get full credit; rotation risks and injury doubts are scaled down using their starts and the official availability news.</li>
-<li><strong>Defence.</strong> Clean sheet chances, goals conceded, saves and defensive contribution points are included for the positions that score them.</li>
-</ol>
-<p>The model updates every day from the public FPL data feed. Projections are estimates and football is unpredictable, so use them as one input alongside your own judgement.</p></section>
-<section class="card"><h2>Independent</h2><p>We are not connected to the Premier League, Fantasy Premier League or any club. If we ever earn money from a link on this site, we will say so clearly next to it.</p></section>""",
-                          h1="About Fantasy Form Guide"))
+                          "How Fantasy Form Guide works: a model built on expected goals, expected assists, minutes and fixture strength.",
+                          page_head("About", "No hunches. Just numbers.", "Fantasy Form Guide turns public football data into simple fantasy picks, and explains every one.") + """
+<section class="panel"><div class="panel-h"><h2>How the projections work</h2></div><ol class="steps">
+<li><b>Team ratings.</b> Each team gets attack and defence ratings, blending season-long expected goals (70%) with the last six results (30%).</li>
+<li><b>Fixture strength.</b> For every match we estimate how many goals each side should score, with a small home advantage.</li>
+<li><b>Player output.</b> Expected goals and assists per 90 minutes (blended 70:30 with real goals and assists) are scaled by how good the fixture is, then turned into FPL points using the official scoring for each position.</li>
+<li><b>Minutes.</b> Regular starters get full credit. Rotation risks and injury doubts are scaled down using starts and the official availability news.</li>
+<li><b>Defence.</b> Clean sheet chances, goals conceded, saves and defensive contribution points are included where they apply.</li></ol>
+<p>The model rebuilds twice a day from the public FPL data. Football is chaotic, so treat projections as one input alongside your own judgement.</p></section>
+<section class="panel"><div class="panel-h"><h2>Independent</h2></div><p>We are not connected to the Premier League, Fantasy Premier League or any club. If we ever earn money from a link on this site, we will say so clearly next to it.</p></section>"""))
     write("/contact/", page("/contact/", f"Contact | {SITE_NAME}", "Get in touch with Fantasy Form Guide.",
-                            f"""<p class="lede">Questions, corrections, partnership or sponsorship ideas: we read everything.</p>
-<p>Email <a href="mailto:{CONTACT_EMAIL}">{CONTACT_EMAIL}</a></p>""", h1="Contact"))
+                            page_head("Contact", "Say hello", "Questions, corrections, partnership or sponsorship ideas: we read everything.") +
+                            f'<p class="bigmail"><a href="mailto:{CONTACT_EMAIL}">{CONTACT_EMAIL}</a></p>'))
     write("/privacy/", page("/privacy/", f"Privacy and Cookies | {SITE_NAME}", "How Fantasy Form Guide uses cookies and data.",
-                            f"""<section class="card"><h2>What we collect</h2>
-<p>If you accept analytics cookies, we use Google Analytics to count visits and see which pages are useful. It records things like the pages you view, your device type and roughly where you are (city level). It does not tell us who you are.</p>
-<p>If you decline, Google Analytics stays switched off and no analytics cookies are set. You can change your mind at any time with the button below.</p>
-<p><button class="btn ghost" id="reset-consent">Change cookie choice</button></p></section>
-<section class="card"><h2>Email</h2><p>If you email us, we use your address only to reply. When our weekly picks email launches, you will only receive it if you sign up, and every email will have an unsubscribe link.</p></section>
-<section class="card"><h2>Contact</h2><p>Questions about your data: <a href="mailto:{CONTACT_EMAIL}">{CONTACT_EMAIL}</a>.</p></section>""",
-                            h1="Privacy and cookies"))
-    write("/safer-gambling/", page("/safer-gambling/", f"Safer Gambling | {SITE_NAME}",
-                                   "Safer gambling advice and where to get free, confidential help in the UK.",
-                                   """<p class="lede">Most of this site is about free fantasy games. Some fantasy sites charge entry fees and pay cash prizes, and those count as gambling. If you play them, keep it fun.</p>
-<section class="card"><h2>Keep it in control</h2>
-<ul class="plain">
-<li>You must be 18 or over to play any paid game.</li>
-<li>Set a budget before you start and stick to it.</li>
-<li>Never chase losses or play with money meant for bills.</li>
-<li>Use deposit limits, time-outs and self-exclusion tools. GamStop blocks every licensed UK gambling site at once.</li>
-</ul></section>
-<section class="card"><h2>Free, confidential help</h2>
-<ul class="plain">
+                            page_head("The small print", "Privacy and cookies", "Short version: analytics only if you say yes, and game progress stays on your device.") + f"""
+<section class="panel"><h2>Analytics</h2><p>If you accept analytics cookies, we use Google Analytics to count visits and see which pages are useful. It records things like pages viewed, device type and rough location (city level). It does not tell us who you are. If you decline, analytics stays off.</p>
+<p><button class="chip" id="reset-consent">Change cookie choice</button></p></section>
+<section class="panel"><h2>Games</h2><p>Captain Clash calls and Guess the Player streaks are stored only in your browser's local storage. We never see them.</p></section>
+<section class="panel"><h2>Email</h2><p>If you email us, we use your address only to reply. When our weekly picks email launches, you will only get it if you sign up, with an unsubscribe link in every email.</p></section>
+<section class="panel"><h2>Contact</h2><p>Questions about your data: <a href="mailto:{CONTACT_EMAIL}">{CONTACT_EMAIL}</a>.</p></section>"""))
+    write("/safer-gambling/", page("/safer-gambling/", f"Safer Gambling | {SITE_NAME}", "Safer gambling advice and where to get free, confidential help in the UK.",
+                                   page_head("Play safe", "Safer gambling", "Most of this site is about free games. Some fantasy sites charge entry fees and pay cash prizes, and those count as gambling.") + """
+<section class="split"><div class="panel"><h2>Keep it in control</h2><ul class="list">
+<li>You must be 18 or over to play any paid game.</li><li>Set a budget before you start and stick to it.</li>
+<li>Never chase losses or use money meant for bills.</li><li>Use deposit limits, time-outs and self-exclusion. GamStop blocks every licensed UK gambling site at once.</li></ul></div>
+<div class="panel"><h2>Free, confidential help</h2><ul class="list">
 <li>National Gambling Helpline: 0808 8020 133, free, 24 hours a day</li>
 <li><a href="https://www.begambleaware.org" rel="nofollow noopener" target="_blank">BeGambleAware.org</a></li>
 <li><a href="https://www.gamstop.co.uk" rel="nofollow noopener" target="_blank">GamStop</a> (free self-exclusion)</li>
-<li><a href="https://www.gamcare.org.uk" rel="nofollow noopener" target="_blank">GamCare</a></li>
-</ul></section>""", h1="Safer gambling"))
-    write("/404.html", page("/404.html", f"Page not found | {SITE_NAME}", "Page not found.",
-                            '<p>That page has moved or never existed. <a href="/">Back to this week\'s picks</a>.</p>', h1="Page not found"))
+<li><a href="https://www.gamcare.org.uk" rel="nofollow noopener" target="_blank">GamCare</a></li></ul></div></section>"""))
+    write("/404.html", page("/404.html", f"Offside | {SITE_NAME}", "Page not found.",
+                            page_head("404", "Offside.", 'That page has moved or never existed. <a href="/">Back to this week\'s picks</a>.')))
 
     # ---- seo files
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    urls = "".join(f"<url><loc>{SITE_URL}{p}</loc><lastmod>{today}</lastmod></url>" for p in pages)
     with open(os.path.join(OUT, "sitemap.xml"), "w") as fh:
-        fh.write(f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>')
+        fh.write('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                 + "".join(f"<url><loc>{SITE_URL}{p}</loc><lastmod>{today}</lastmod></url>" for p in pages) + "</urlset>")
     with open(os.path.join(OUT, "robots.txt"), "w") as fh:
         fh.write(f"User-agent: *\nAllow: /\nSitemap: {SITE_URL}/sitemap.xml\n")
     with open(os.path.join(OUT, "CNAME"), "w") as fh:
         fh.write("fantasyformguide.com\n")
     open(os.path.join(OUT, ".nojekyll"), "w").close()
-
-    print(f"Built GW{gw}: {len(players)} players, {len(pool)} in pick pool, {len(pages)} pages -> {OUT}")
-    print("Top 5:", ", ".join(f"{p['name']} {p['proj']:.1f}" for p in pool[:5]))
+    print(f"Built GW{gw}: {len(players)} players, {len(pool)} in pool, {len(pages)} pages, "
+          f"{len(clashes['gws'])} clash gameweeks, {len(targets)} puzzle targets")
 
 
 if __name__ == "__main__":
