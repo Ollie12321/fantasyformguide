@@ -653,7 +653,13 @@ html.clip #vis { left: 0; transform: none; width: 100vw; height: 100vh; opacity:
 nav { order: 2; margin-left: auto; } .burger { order: 4; }
 nav a { white-space: nowrap; }
 @media (min-width: 1261px) { nav a { padding: .5rem .42rem; font-size: .84rem; } }
-@media (max-width: 1260px) { .xp-pill { margin-left: auto; } }
+.hsnd { order: 3; display: inline-grid; place-items: center; width: 38px; height: 38px; margin-left: .5rem; border-radius: 50%; border: 1px solid var(--line-2); background: var(--lime); color: var(--ink); cursor: pointer; box-shadow: 0 8px 20px -14px rgba(11, 26, 18, .5); transition: transform .2s, background .2s; }
+.hsnd:hover { transform: scale(1.08) rotate(-6deg); }
+.hsnd .x { display: none; }
+.hsnd.off { background: rgba(255, 255, 255, .8); color: var(--muted); }
+.hsnd.off .w { display: none; } .hsnd.off .x { display: inline; }
+.hsnd + .xp-pill { margin-left: .4rem; }
+@media (max-width: 1260px) { .xp-pill { margin-left: auto; } .hsnd { margin-left: auto; } .hsnd + .xp-pill { margin-left: .4rem; } }
 .xp-t { display: none; }
 @media (max-width: 900px) { .xp-t { display: none; } .xp-pill { margin-left: auto; } .xp-pill { padding: .22rem .5rem .22rem .22rem; gap: .3rem; } }
 @media (prefers-reduced-motion: reduce) { .xp-pill.bump { animation: none; } .xp-toast { transition: none; } }
@@ -873,3 +879,15 @@ nav a { white-space: nowrap; }
   .sc-body { padding: 0 18px 20px; }
   .sc-caps { grid-template-columns: 1fr; }
 }
+/* phones: fit logo, sound button, level ring and menu on one row */
+@media (max-width: 480px) {
+  .xp-pill .xp-t { display: none; }
+  .xp-pill { padding: .22rem; gap: 0; }
+  .hsnd { width: 34px; height: 34px; }
+  .hsnd + .xp-pill { margin-left: .35rem; }
+  .logo { gap: .45rem; }
+  .logo-word { font-size: .9rem; }
+  .top-in { gap: .5rem; }
+  .xp-pill .xp-flame { display: none; }
+}
+@media (max-width: 380px) { .logo-mark { display: none; } }

@@ -40,7 +40,7 @@
 
   // ---------- sounds (on by default; muting anywhere on the site turns them off everywhere)
   var AC = null, BUF = {}, snd = { on: localStorage.getItem('ffg_sound') !== '0' };
-  var NAMES = ['ui_click', 'ui_pop', 'ui_coin', 'ui_levelup', 'ui_badge', 'ui_whoosh'];
+  var NAMES = ['ui_click', 'ui_pop', 'ui_coin', 'ui_levelup', 'ui_badge', 'ui_whoosh', 'kick', 'whistle'];
   function initAudio() {
     if (AC) return; try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
     NAMES.forEach(function (n) {
@@ -48,13 +48,31 @@
     });
   }
   function loadSnd(list) { if (!snd.on) return; initAudio(); if (!AC) return; (list || []).forEach(function (n) { if (BUF[n] || BUF[n] === 0) return; BUF[n] = 0; fetch('/static/audio/' + n + '.mp3?v=1').then(function (r) { return r.arrayBuffer(); }).then(function (a) { return AC.decodeAudioData(a); }).then(function (b) { BUF[n] = b; }).catch(function () { delete BUF[n]; }); }); }
-  function play(n, vol, rate) {
+  function play(n, vol, rate, dur) {
     if (!snd.on || !S.ui) return; initAudio(); if (!AC) return; if (!BUF[n]) { loadSnd([n]); return; }
     if (AC.state === 'suspended') { var rp = AC.resume(); if (rp && rp.catch) rp.catch(function () {}); }
     var s = AC.createBufferSource(), g = AC.createGain(); s.buffer = BUF[n]; s.playbackRate.value = rate || 1; g.gain.value = vol == null ? .5 : vol;
     s.connect(g); g.connect(AC.destination); s.start();
+    // dur: cut a long recording (a roar, a groan) short with a fade
+    if (dur) { var t = AC.currentTime; g.gain.setValueAtTime(g.gain.value, t + dur * .6); g.gain.linearRampToValueAtTime(0, t + dur); s.stop(t + dur + .05); }
   }
-  window.addEventListener('ffg:sound', function (e) { snd.on = !!e.detail; localStorage.setItem('ffg_sound', snd.on ? '1' : '0'); if (snd.on) initAudio(); renderPanel(); });
+
+  // ---------- matchday atmosphere: a quiet stadium crowd under every page that has no 3D stadium of its own,
+  // swelling when points land. Starts on the first tap (browsers block sound before that); calm pages stay silent.
+  var CROWD_OK = !document.getElementById('stage') && !body.classList.contains('calm'), BED = .045, crowd = null, crowdTries = 0;
+  function crowdStart() {
+    if (!CROWD_OK || crowd || !snd.on || !S.ui || !acted) return; initAudio(); if (!AC) return;
+    if (!BUF.crowd_bed) { loadSnd(['crowd_bed']); if (crowdTries++ < 20) setTimeout(crowdStart, 500); return; }
+    if (AC.state === 'suspended') { var rp = AC.resume(); if (rp && rp.catch) rp.catch(function () {}); }
+    var s = AC.createBufferSource(), g = AC.createGain(); s.buffer = BUF.crowd_bed; s.loop = true; g.gain.value = 0;
+    s.connect(g); g.connect(AC.destination); s.start(0, Math.random() * 6); g.gain.linearRampToValueAtTime(BED, AC.currentTime + 3);
+    crowd = { s: s, g: g };
+  }
+  function crowdStop() { if (!crowd) return; var c = crowd; crowd = null; crowdTries = 0; c.g.gain.cancelScheduledValues(AC.currentTime); c.g.gain.setTargetAtTime(0, AC.currentTime, .25); setTimeout(function () { try { c.s.stop(); } catch (e) {} }, 1500); }
+  function swell(v, sec) { if (!crowd) return; var t = AC.currentTime, g = crowd.g.gain; g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(v, t + .3); g.linearRampToValueAtTime(BED, t + .3 + (sec || 1.5)); }
+  ['pointerdown', 'keydown'].forEach(function (ev) { addEventListener(ev, function () { setTimeout(function () { crowdStart(); if (CROWD_OK || document.getElementById('stage')) loadSnd(['goal_roar', 'sigh']); }, 0); }, { once: true, passive: true }); });
+  document.addEventListener('visibilitychange', function () { if (!AC) return; var r = document.hidden ? AC.suspend() : AC.resume(); if (r && r.catch) r.catch(function () {}); });
+  window.addEventListener('ffg:sound', function (e) { snd.on = !!e.detail; if (snd.on) S.ui = true; localStorage.setItem('ffg_sound', snd.on ? '1' : '0'); if (snd.on) { initAudio(); crowdStart(); } else crowdStop(); renderPanel(); syncHsnd(); });
   var acted = false; addEventListener('pointerdown', function () { acted = true; }, { once: true, capture: true }); addEventListener('keydown', function () { acted = true; }, { once: true, capture: true });
   var buzz = function (ms) { if (acted && navigator.vibrate) try { navigator.vibrate(ms); } catch (e) {} };
 
@@ -102,6 +120,12 @@
   pill.innerHTML = '<span class="xp-ring" aria-hidden="true"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15.5" class="bg"/><circle cx="18" cy="18" r="15.5" class="fg"/></svg><b></b></span><span class="xp-t" aria-hidden="true"><em></em><small></small></span><span class="xp-flame" aria-hidden="true">🔥<i></i></span><span class="sr-only"></span>';
   var topIn = $('.top-in'), burger = $('.burger');
   if (topIn) topIn.insertBefore(pill, burger || null);
+  var hsnd = document.createElement('button'); hsnd.type = 'button'; hsnd.className = 'hsnd';
+  hsnd.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path class="w" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="x" d="M16.5 9.5l5 5m0-5l-5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span class="sr-only">Sound</span>';
+  if (topIn) topIn.insertBefore(hsnd, pill);
+  function syncHsnd() { var on = snd.on && S.ui; hsnd.setAttribute('aria-pressed', String(on)); hsnd.classList.toggle('off', !on); hsnd.title = on ? 'Mute sound' : 'Turn sound on'; }
+  syncHsnd();
+  hsnd.addEventListener('click', function (e) { e.stopPropagation(); var on = !(snd.on && S.ui); S.ui = true; save(); window.dispatchEvent(new CustomEvent('ffg:sound', { detail: on })); if (on) play('whistle', .14, 1.1, .45); });
   var panel = document.createElement('div'); panel.className = 'xp-panel'; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Your form'); panel.hidden = true; body.appendChild(panel);
   var shownXp = S.xp;
   function renderPill(xpShown) {
@@ -124,10 +148,10 @@
       '<div class="xp-bar"><span style="width:' + (f * 100).toFixed(1) + '%"></span></div><p class="xp-next">' + (nx ? Math.ceil(nx[0] - S.xp) + ' pts to ' + nx[1] : 'Top level. Legend status.') + '</p>' +
       '<h3>Today\'s challenges <small>' + nDone + '/3 · all three = +50</small></h3>' + ch +
       '<h3>Badges <small>' + Object.keys(S.badges).length + '/' + Object.keys(BADGES).length + '</small></h3><div class="xp-bs">' + bd + '</div>' +
-      '<label class="xp-snd"><input type="checkbox"' + (snd.on && S.ui ? ' checked' : '') + '> Click sounds</label>' +
+      '<label class="xp-snd"><input type="checkbox"' + (snd.on && S.ui ? ' checked' : '') + '> Matchday sounds</label>' +
       '<p class="xp-fine">Points live in this browser only. No account, nothing to sign up for.</p>';
     var cb = panel.querySelector('.xp-snd input');
-    cb.addEventListener('change', function () { S.ui = cb.checked; snd.on = cb.checked || snd.on; if (cb.checked) { localStorage.setItem('ffg_sound', '1'); initAudio(); } save(); });
+    cb.addEventListener('change', function () { S.ui = cb.checked; save(); window.dispatchEvent(new CustomEvent('ffg:sound', { detail: cb.checked })); });
     var g = G(), nm = panel.querySelector('.xp-name');
     if (g && window.ScrambleTextPlugin && !reduce) g.from(nm, { duration: .8, scrambleText: { text: LEVELS[i][1], chars: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', speed: .6 } });
     if (g && !reduce) g.from(panel.querySelectorAll('.xp-ch, .xp-b'), { y: 10, opacity: 0, duration: .35, stagger: .025, ease: 'power2.out' });
@@ -152,7 +176,7 @@
     var lucky = pts >= 5 && Math.random() < .1; if (lucky) pts *= 2;
     var before = lvlOf(S.xp); S.xp += pts; save();
     floater('+' + pts + (lucky ? ' · double!' : '') + (why ? '  ' + why : ''), x, y, lucky);
-    play(lucky ? 'ui_levelup' : 'ui_coin', lucky ? .35 : .4, lucky ? 1.3 : 1 + Math.random() * .1); buzz(lucky ? [10, 40, 10] : 8);
+    play(lucky ? 'ui_levelup' : 'ui_coin', lucky ? .35 : .4, lucky ? 1.3 : 1 + Math.random() * .1); buzz(lucky ? [10, 40, 10] : 8); swell(lucky ? .16 : .09, lucky ? 1.8 : .9);
     if (lucky) pop(x, y, 40, true);
     var g = G(), o = { v: shownXp };
     if (g && !reduce) g.to(o, { v: S.xp, duration: .9, ease: 'power2.out', onUpdate: function () { renderPill(o.v); } });
@@ -166,7 +190,7 @@
     if (S.badges[k] || !BADGES[k]) return; S.badges[k] = today; save();
     var b = BADGES[k], el = document.createElement('div'); el.className = 'xp-toast';
     el.innerHTML = '<span class="xp-medal">' + b[0] + '</span><div><small>Badge unlocked</small><b>' + b[1] + '</b><em>' + b[2] + '</em></div>';
-    body.appendChild(el); play('ui_badge', .4); buzz([12, 50, 12]);
+    body.appendChild(el); play('ui_badge', .4); play('goal_roar', .16, 1.05, 1.8); swell(.14, 2); buzz([12, 50, 12]);
     var g = G();
     setTimeout(function () { el.classList.add('in'); var r = el.getBoundingClientRect(); pop(r.left + 40, r.top + 30, 30, false); }, 30);
     if (g && !reduce) g.fromTo(el.querySelector('.xp-medal'), { rotateY: 0 }, { rotateY: 720, duration: 1.2, ease: 'power3.out', delay: .1 });
@@ -175,7 +199,7 @@
   function levelUp(i) {
     var el = document.createElement('div'); el.className = 'xp-lvlup'; el.setAttribute('role', 'status');
     el.innerHTML = '<div class="xp-lvlup-in"><small>Level up</small><b class="n">' + (i + 1) + '</b><h2>' + LEVELS[i][1] + '</h2><p>' + (LEVELS[i + 1] ? 'Next: ' + LEVELS[i + 1][1] + ' at ' + LEVELS[i + 1][0] + ' pts' : 'You made it to the top.') + '</p></div>';
-    body.appendChild(el); play('ui_levelup', .5); buzz([20, 60, 20, 60, 40]); celebrate();
+    body.appendChild(el); play('ui_levelup', .5); play('goal_roar', .32, 1, 3); swell(.2, 3); buzz([20, 60, 20, 60, 40]); celebrate();
     var g = G();
     if (g && !reduce) {
       g.fromTo(el.querySelector('.xp-lvlup-in'), { scale: .4, rotate: -8, opacity: 0 }, { scale: 1, rotate: 0, opacity: 1, duration: .7, ease: 'back.out(2)' });
@@ -220,6 +244,13 @@
     award(5 + (n > guessN && guessN >= 0 ? (n - guessN) * 2 : 0), d.done ? '' : 'Guess'); guessN = n;
     if (d.done) { challenge('guess'); if (d.won) { var gs = (JSON.parse(localStorage.getItem('ffg_guess') || '{}').guesses || []).length || 6; award(50 + (6 - gs) * 10, 'Solved in ' + gs); badge('detective'); if (gs <= 3) badge('sniper'); } }
   });
+  // Guess the Player: a groan for a miss, the crowd erupts for the answer
+  window.addEventListener('ffg:guess', function (e) {
+    var d = e.detail || {}; if (!d.burst) return;
+    if (d.done && d.won) { play('goal_roar', .34, 1, 3.2); swell(.22, 3); }
+    else if (d.done) play('sigh', .3, 1, 2.2);
+    else play('sigh', .12, 1.12, 1.3);
+  });
   window.addEventListener('ffg:game', function (e) { var d = e.detail || {}; if (d.pts) award(d.pts, d.why || '', d.x, d.y); if (d.badge) badge(d.badge); });
   window.addEventListener('ffg:find-player', function () { award(3, 'Found him'); });
   window.addEventListener('ffg:poke', function (e) {
@@ -232,7 +263,8 @@
   var CLICKABLE = 'a, button, .vs-p, .chip, .sp, [role="button"], .wc, summary, label, #ptable tbody tr, .g-row, input[type="range"]';
   document.addEventListener('pointerdown', function (e) {
     var el = e.target.closest && e.target.closest(CLICKABLE); if (!el || el === pill || panel.contains(el)) return;
-    play('ui_click', .35, .95 + Math.random() * .15); buzz(6);
+    if (el.matches('a, button, .btn, .chip, .sp')) play('kick', .16, .9 + Math.random() * .3); else play('ui_click', .3, .95 + Math.random() * .15);
+    buzz(6); if (!crowd) crowdStart();
     var g = G();
     if (g && !reduce && el.tagName !== 'TR' && !el.classList.contains('g-row')) g.fromTo(el, { scale: .94 }, { scale: 1, duration: .55, ease: 'elastic.out(1, .38)', overwrite: 'auto', clearProps: 'scale' });
   }, { passive: true });
@@ -240,7 +272,7 @@
     var el = e.target.closest && e.target.closest(CLICKABLE); if (!el || el === pill || panel.contains(el)) return;
     var x = e.clientX || innerWidth / 2, y = e.clientY || innerHeight / 2;
     pop(x, y, el.matches('.btn.hot, .vs-p') ? 18 : 8);
-    if (el.matches('.btn.hot, .vs-p')) play('ui_pop', .4);
+    if (el.matches('.btn.hot')) { play('whistle', .11, 1.06, .5); swell(.1, 1); } else if (el.matches('.vs-p')) play('ui_pop', .4);
     if (el.matches('[data-share], [data-share-img], #g-share, #g-share-img')) {
       var k = el.id || el.getAttribute('data-share') || el.getAttribute('data-share-img');
       if (!S.shares[today + k]) { S.shares[today + k] = 1; save(); award(15, 'Shared', x, y); badge('social'); }
