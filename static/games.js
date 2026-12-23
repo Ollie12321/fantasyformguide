@@ -20,8 +20,8 @@ $$('[data-game]').forEach((el) => { const f = GAMES[el.dataset.game]; if (f) f(e
 // sound toggle shared by the games (same switch as the hero scenes and the click sounds)
 function soundChip(host) {
   const b = document.createElement('button'); b.className = 'chip gsnd'; b.type = 'button';
-  const set = () => { const on = localStorage.getItem('ffg_sound') === '1'; b.textContent = on ? 'Sound on' : 'Sound off'; b.classList.toggle('on', on); };
-  b.addEventListener('click', () => { const on = localStorage.getItem('ffg_sound') !== '1'; dispatchEvent(new CustomEvent('ffg:sound', { detail: on })); localStorage.setItem('ffg_sound', on ? '1' : '0'); set(); });
+  const set = () => { const on = localStorage.getItem('ffg_sound') !== '0'; b.textContent = on ? 'Sound on' : 'Sound off'; b.classList.toggle('on', on); };
+  b.addEventListener('click', () => { const on = localStorage.getItem('ffg_sound') === '0'; dispatchEvent(new CustomEvent('ffg:sound', { detail: on })); localStorage.setItem('ffg_sound', on ? '1' : '0'); set(); });
   addEventListener('ffg:sound', set); set(); host.appendChild(b); return b;
 }
 

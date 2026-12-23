@@ -2018,16 +2018,25 @@ async function init() {
     sfx.f1start = () => play(B.f1_start, .85);
     sfx.whistle = (n = 1) => { for (let k = 0; k < n; k++) setTimeout(() => play(B.whistle, .55, k === n - 1 ? 1 : 1.04), k * 420); };
     sfx.kick = (p = .5, at) => play(B.kick, .25 + p * .6, .9 + Math.random() * .2, at && at.isVector3 ? kp.copy(at) : null, 8);
-    btn.addEventListener('click', async () => {
-      on = btn.getAttribute('aria-pressed') !== 'true';
-      btn.setAttribute('aria-pressed', String(on)); btn.setAttribute('aria-label', on ? 'Turn stadium sound off' : 'Turn stadium sound on');
-      btn.classList.toggle('loading', on && !ready);
-      if (on) {
+    // sound is on unless the visitor has muted it; browsers only allow it to start after their first click, tap or key press
+    const pref = () => localStorage.getItem('ffg_sound') !== '0';
+    const show = (v) => { btn.setAttribute('aria-pressed', String(v)); btn.setAttribute('aria-label', v ? 'Mute stadium sound' : 'Turn stadium sound on'); btn.querySelector('span').textContent = v ? 'Sound on' : 'Muted'; };
+    async function setOn(v, tell) {
+      on = v; show(v);
+      if (tell) { localStorage.setItem('ffg_sound', v ? '1' : '0'); window.dispatchEvent(new CustomEvent('ffg:sound', { detail: v })); }
+      if (v) {
+        btn.classList.toggle('loading', !ready);
         if (!ready) ready = start().catch((e) => { console.warn('sound', e); });
         await ready; btn.classList.remove('loading');
-        if (listener) { listener.context.resume(); listener.gain.gain.setTargetAtTime(.9, listener.context.currentTime, .3); }
-        window.dispatchEvent(new CustomEvent('ffg:sound', { detail: true }));
-      } else if (listener) { listener.gain.gain.setTargetAtTime(0, listener.context.currentTime, .15); window.dispatchEvent(new CustomEvent('ffg:sound', { detail: false })); }
-    });
+        if (on && listener) { listener.context.resume(); listener.gain.gain.setTargetAtTime(.9, listener.context.currentTime, .3); }
+      } else if (listener) listener.gain.gain.setTargetAtTime(0, listener.context.currentTime, .15);
+    }
+    show(pref());
+    btn.addEventListener('click', () => { unhook(); setOn(btn.getAttribute('aria-pressed') !== 'true', true); });
+    window.addEventListener('ffg:sound', (e) => { if (!!e.detail !== on) { unhook(); setOn(!!e.detail, false); } });
+    const GEST = ['click', 'keydown', 'touchend'];
+    const first = (e) => { if (e.target && e.target.closest && e.target.closest('.snd, .gsnd, .xp-snd')) return; unhook(); if (pref() && !on) setOn(true, false); };
+    const unhook = () => GEST.forEach((g) => window.removeEventListener(g, first, true));
+    GEST.forEach((g) => window.addEventListener(g, first, true));
   }
 }

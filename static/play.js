@@ -38,8 +38,8 @@
   var MAIN = ['/', '/captain-clash/', '/guess/', '/captains/', '/players/', '/squad-builder/', '/fixtures/'];
   var lvlOf = function (xp) { var i = 0; while (i + 1 < LEVELS.length && xp >= LEVELS[i + 1][0]) i++; return i; };
 
-  // ---------- sounds (only after the visitor has turned sound on somewhere on the site)
-  var AC = null, BUF = {}, snd = { on: localStorage.getItem('ffg_sound') === '1' };
+  // ---------- sounds (on by default; muting anywhere on the site turns them off everywhere)
+  var AC = null, BUF = {}, snd = { on: localStorage.getItem('ffg_sound') !== '0' };
   var NAMES = ['ui_click', 'ui_pop', 'ui_coin', 'ui_levelup', 'ui_badge', 'ui_whoosh'];
   function initAudio() {
     if (AC) return; try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
