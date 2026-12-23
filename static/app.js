@@ -294,7 +294,7 @@
           else if (e.key === 'ArrowUp') { sel = Math.max(sel - 1, 0); draw(); e.preventDefault(); }
           else if (e.key === 'Enter' && matches[sel]) { pick(matches[sel].i); }
         });
-        inp.focus();
+        if (S.guesses.length) inp.focus({ preventScroll: true });
       }
       var shareBtn = $('#g-share');
       if (shareBtn) shareBtn.addEventListener('click', function () {

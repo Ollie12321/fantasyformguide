@@ -13,6 +13,7 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import sys
 import urllib.request
@@ -24,7 +25,7 @@ OUT = os.path.join(ROOT, "site")
 DATA = os.path.join(ROOT, "data")
 STATE = os.path.join(ROOT, "state", "clashes.json")
 import hashlib as _h, pathlib as _p
-ASSET_V = _h.md5(b''.join((_p.Path(__file__).parent / 'static' / f).read_bytes() for f in ('style.css', 'app.js', 'stage.js', 'motion.js'))).hexdigest()[:8]
+ASSET_V = _h.md5(b''.join((_p.Path(__file__).parent / 'static' / f).read_bytes() for f in ('style.css', 'app.js', 'stage.js', 'motion.js', 'scenes.js'))).hexdigest()[:8]
 SITE_URL = "https://fantasyformguide.com"
 SITE_NAME = "Fantasy Form Guide"
 CONTACT_EMAIL = "hello@fantasyformguide.com"
@@ -251,6 +252,7 @@ gtag('js',new Date());gtag('config','{GA_ID}');
 <meta property="og:type" content="website">
 <meta name="theme-color" content="#f4f7ef">
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<script type="importmap">{{"imports":{{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}}}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wdth,wght@0,62..125,100..900;1,62..125,100..900&family=Schibsted+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
 <script>document.documentElement.classList.add('js')</script>
@@ -294,6 +296,7 @@ gtag('js',new Date());gtag('config','{GA_ID}');
 <script src="/static/app.js?v={ASSET_V}" defer></script>
 <script src="/static/motion.js?v={ASSET_V}" defer></script>
 <script type="module" src="/static/stage.js?v={ASSET_V}"></script>
+<script type="module" src="/static/scenes.js?v={ASSET_V}"></script>
 </body>
 </html>
 """
@@ -307,6 +310,13 @@ def fixture_label(fx_list, teams):
     if not fx_list:
         return "Blank"
     return ", ".join(f"{teams[o]['short_name']} ({'H' if h else 'A'})" for o, h in fx_list)
+
+
+def vis_head(vis, data, kicker, title, lede, updated=None, extra=""):
+    """Page heading with a 3D scene behind it (static/scenes.js picks the scene from data-vis)."""
+    upd = f'<span class="stamp">Updated {esc(updated)}</span>' if updated else ""
+    return f"""<section class="vhead vh-{vis}"><canvas id="vis" data-vis="{vis}" data-d='{esc(json.dumps(data, separators=(",", ":")))}' aria-hidden="true"></canvas>
+<div class="vhead-l phead"><p class="kicker">{esc(kicker)}</p><h1>{title}</h1><p class="lede">{lede}</p>{upd}{extra}</div></section>"""
 
 
 def page_head(kicker, title, lede, updated=None):
@@ -492,7 +502,8 @@ def build(cache=False):
 <td>{esc(p['fx'])}</td><td class="n">{price(p['price'])}</td><td class="n">{p['own']:.1f}%</td><td class="n meter" style="--w:{p['proj'] / pool[0]['proj'] * 100:.0f}%"><span>{p['proj']:.1f}</span></td></tr>"""
         for i, p in enumerate(pool[:25])
     )
-    body = page_head(f"FPL · Gameweek {gw}", "Captain rankings",
+    podium = [{"n": p["name"], "t": p["team"], "p": p["pos"], "f": p["fx"], "v": round(p["proj"], 1)} for p in pool[:3]]
+    body = vis_head("podium", podium, f"FPL · Gameweek {gw}", "Captain rankings",
                      f"Every available player ranked by projected points for Gameweek {gw}. Doubles count both games.", stamp) + f"""
 <div class="tablebox"><table class="grid"><thead><tr><th>#</th><th>Player</th><th>Fixture</th><th class="n">Price</th><th class="n">Owned</th><th class="n">Proj.</th></tr></thead><tbody>{rows}</tbody></table></div>
 <p class="muted">Projections are model estimates. An orange % tag means a doubt: hover or tap it for the news.</p>"""
@@ -503,7 +514,8 @@ def build(cache=False):
     pdata = [{k: p[k] for k in ("name", "team", "pos", "price", "own", "proj", "proj6", "form", "pts", "xgi90", "fx")}
              for p in sorted([p for p in players if p["mins"] >= 90], key=lambda p: -p["proj"])]
     opts = "".join(f'<option value="{v}">£{v / 10:.1f}m</option>' for v in range(45, 150, 5))
-    body = page_head("Every player", "Projections", "Filter by position and price, search by name, sort by any column.", stamp) + f"""
+    body = vis_head("galaxy", None, "Every player", "Projections", "Filter by position and price, search by name, sort by any column. Drag the galaxy to spin it: every dot is a player.", stamp,
+                     '<div class="glegend"><span style="--c:#e0a800">GK</span><span style="--c:#2f8fe0">DEF</span><span style="--c:#0fa356">MID</span><span style="--c:#ff5a1f">FWD</span></div>') + f"""
 <div class="filters">
  <div class="seg" id="f-pos"><button class="on" data-v="">All</button><button data-v="GK">GK</button><button data-v="DEF">DEF</button><button data-v="MID">MID</button><button data-v="FWD">FWD</button></div>
  <label>Max price <select id="f-price"><option value="999">Any</option>{opts}</select></label>
@@ -531,18 +543,22 @@ def build(cache=False):
             total += score
             band = 1 if score > 0.8 else 2 if score > 0.25 else 3 if score > -0.25 else 4 if score > -0.8 else 5
             cells.append(f"<td class='fd f{band}' title='Expected goal difference {score:+.2f}'>{'<br>'.join(parts)}</td>")
-        frows.append((total, f"<tr><th scope='row'>{esc(t['name'])}</th>{''.join(cells)}<td class='n run'>{total:+.1f}</td></tr>"))
+        frows.append((total, f"<tr><th scope='row'>{esc(t['name'])}</th>{''.join(cells)}<td class='n run'>{total:+.1f}</td></tr>",
+                      {"t": t["short_name"], "b": [int(c.split("fd f")[1][0]) for c in cells], "c": [re.sub(r"<[^>]+>", " ", c.split(">", 1)[1].rsplit("</td>", 1)[0]).replace("  ", " ").strip() for c in cells], "r": round(total, 1)}))
     frows.sort(key=lambda r: -r[0])
-    body = page_head("Next six gameweeks", "Fixture planner",
+    sky = {"g": list(future_gws), "rows": [r[2] for r in frows]}
+    body = vis_head("skyline", sky, "Next six gameweeks", "Fixture planner",
                      "Every team's run rated by expected goal difference from our attack and defence ratings, easiest first.", stamp) + f"""
 <div class="legend"><span class="fd f1">Great</span><span class="fd f2">Good</span><span class="fd f3">Even</span><span class="fd f4">Tough</span><span class="fd f5">Brutal</span></div>
-<div class="tablebox"><table class="grid fixtures"><thead><tr><th>Team</th>{''.join(f'<th>GW{g}</th>' for g in future_gws)}<th class="n">Run</th></tr></thead><tbody>{''.join(r for _, r in frows)}</tbody></table></div>
+<div class="tablebox"><table class="grid fixtures"><thead><tr><th>Team</th>{''.join(f'<th>GW{g}</th>' for g in future_gws)}<th class="n">Run</th></tr></thead><tbody>{''.join(r[1] for r in frows)}</tbody></table></div>
 <p class="muted">H means home, a means away. Ratings blend season-long expected goals with the last six results.</p>"""
     write("/fixtures/", page("/fixtures/", f"FPL Fixture Planner: Next 6 Gameweeks Rated | {SITE_NAME}",
                              "FPL fixture difficulty for every Premier League team over the next six gameweeks, rated by expected goal difference.", body))
 
     # ---- captain clash
-    body = page_head("Free game · new every gameweek", "Captain Clash",
+    cur = next((g for g in clashes["gws"] if g["gw"] == gw), clashes["gws"][-1]) if clashes.get("gws") else None
+    vs = [{"n": cur["pairs"][0][k]["name"], "t": cur["pairs"][0][k]["team"], "v": cur["pairs"][0][k]["proj"]} for k in ("a", "b")] if cur and cur["pairs"] else []
+    body = vis_head("versus", vs, "Free game · new every gameweek", "Captain Clash",
                      "Three head-to-heads. Call which player scores more FPL points this gameweek. Get them right to build your streak.") + f"""
 <div id="clash" class="clash"></div>
 <section class="panel howto"><h2>How it works</h2><ol>
@@ -564,7 +580,7 @@ def build(cache=False):
         "players": [{"i": p["id"], "n": p["name"], "t": p["team"], "p": p["pos"], "c": p["price"], "g": p["goals"], "a": p["assists"], "o": p["own"], "s": p["pts"]} for p in gpool],
         "targets": [p["id"] for p in targets],
     }
-    body = page_head("Daily puzzle · new at midnight", "Guess the Player",
+    body = vis_head("mystery", None, "Daily puzzle · new at midnight", "Guess the Player",
                      "Name today's mystery Premier League player in six guesses. Each guess shows how close you are on team, position, price, goals, assists and ownership.") + f"""
 <div id="guess" class="guess"></div>
 <section class="panel howto"><h2>Reading the clues</h2><ul>
@@ -577,7 +593,7 @@ def build(cache=False):
                           "A new mystery Premier League player every day. Six guesses, clues on team, position, price, goals, assists and ownership. Keep your streak going.", body, "game"))
 
     # ---- fantasy sites
-    body = page_head("Where to play", "Fantasy football sites", "An honest guide to the fantasy games UK players can join, free and paid.") + """
+    body = vis_head("trophy", None, "Where to play", "Fantasy football sites", "An honest guide to the fantasy games UK players can join, free and paid.") + """
 <section class="split">
 <div class="panel"><div class="panel-h"><h2>Free to play</h2></div><ul class="list">
 <li><b>Fantasy Premier League (FPL)</b>The official Premier League game. Free, over ten million players, and the one our picks are built for.</li>

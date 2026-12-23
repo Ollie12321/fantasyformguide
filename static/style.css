@@ -442,3 +442,29 @@ main > .panel + .panel { margin-top: 20px; }
 .scorebug.flash { animation: sbflash .9s ease-out; }
 @keyframes sbflash { 0% { transform: scale(1); } 25% { transform: scale(1.14); background: #0fa356; } 100% { transform: scale(1); } }
 @media (max-width: 900px) { .scorebug { right: 50%; bottom: 26px; transform: translateX(50%); } .scorebug.flash { animation: none; } }
+
+/* page headings with a 3D scene behind (scenes.js) */
+.vhead { position: relative; isolation: isolate; min-height: 500px; display: flex; align-items: center; margin: -60px 0 10px; padding: 100px 0 40px; }
+.vhead .vhead-l { padding: 0; max-width: 560px; position: relative; }
+.vhead h1 { font-size: clamp(2.3rem, 4.6vw, 3.7rem); }
+#vis { position: absolute; top: 0; left: 50%; width: 100vw; height: 100%; transform: translateX(-50%); z-index: -2; display: block; opacity: 0; transition: opacity 1.2s; cursor: grab;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 16%, #000 80%, transparent); mask-image: linear-gradient(180deg, transparent 0, #000 16%, #000 80%, transparent); }
+#vis.live { opacity: 1; }
+#vis:active { cursor: grabbing; }
+.vhead::after { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 100vw; transform: translateX(-50%); z-index: -1; pointer-events: none;
+  background: linear-gradient(90deg, rgba(242, 245, 239, .96) 0%, rgba(242, 245, 239, .9) 30%, rgba(242, 245, 239, .55) 44%, rgba(242, 245, 239, 0) 56%);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); -webkit-mask-image: linear-gradient(90deg, #000 0, #000 38%, transparent 54%); mask-image: linear-gradient(90deg, #000 0, #000 38%, transparent 54%); }
+.vhead .lede, .vhead .stamp { text-shadow: 0 0 14px rgba(242, 245, 239, .95), 0 0 3px rgba(242, 245, 239, .9); }
+.glegend { display: flex; gap: 8px; margin-top: 1rem; flex-wrap: wrap; }
+.glegend span { display: inline-flex; align-items: center; gap: 6px; padding: .3rem .7rem; border-radius: 999px; background: rgba(255, 255, 255, .7); border: 1px solid var(--glass-b); font: 800 semi-expanded .72rem var(--disp); }
+.glegend span::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--c); box-shadow: 0 0 8px var(--c); }
+.vtip { position: absolute; z-index: 5; pointer-events: none; padding: 8px 11px; border-radius: 12px; background: rgba(11, 26, 18, .9); color: #fff; font: 600 .8rem/1.35 var(--body); white-space: nowrap;
+  transform: translate(-50%, calc(-100% - 14px)); opacity: 0; transition: opacity .15s; box-shadow: 0 14px 30px -14px rgba(0, 0, 0, .5); }
+.vtip b { font: 800 semi-expanded .88rem var(--disp); display: block; text-transform: uppercase; }
+.vtip.on { opacity: 1; }
+@media (max-width: 900px) {
+  .vhead { min-height: 720px; align-items: flex-start; padding-top: 96px; }
+  .vhead::after { background: linear-gradient(180deg, rgba(242, 245, 239, .3) 0%, rgba(242, 245, 239, .92) 12%, rgba(242, 245, 239, .9) 46%, rgba(242, 245, 239, 0) 60%);
+    -webkit-mask-image: linear-gradient(180deg, #000 0, #000 48%, transparent 60%); mask-image: linear-gradient(180deg, #000 0, #000 48%, transparent 60%); }
+  #vis { cursor: auto; }
+}
