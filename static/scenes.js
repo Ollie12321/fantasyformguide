@@ -68,18 +68,36 @@ async function init() {
     const b = new THREE.Mesh(new THREE.CylinderGeometry(.15, r, h, 40, 1, true), m); b.position.y = h / 2; return b;
   };
   // slim jointed player, same build as the match scenes
-  const mats = {}, mc = (c) => mats[c] || (mats[c] = std(c, { roughness: .7 }));
+  const shirts = {}, mats = {}, mc = (c) => mats[c] || (mats[c] = std(c, { roughness: .7 }));
   function figure(kit, override) {
     const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
     const add = (geo, c, par, y = 0, x = 0, z = 0) => { const m = new THREE.Mesh(geo, override || mc(c)); m.position.set(x, y, z); m.castShadow = true; par.add(m); return m; };
-    add(new THREE.BoxGeometry(.5, .6, .28), kit.shirt, body, 1.14);
+    const torso = add(new THREE.BoxGeometry(.5, .6, .28), kit.shirt, body, 1.14);
+    if (!override && (kit.stripe || kit.band)) { const key = kit.shirt + kit.stripe + kit.band, tm = shirts[key] || (shirts[key] = std('#ffffff', { roughness: .7, map: tex(128, 128, (g, w, h) => { g.fillStyle = kit.shirt; g.fillRect(0, 0, w, h); if (kit.stripe) { g.fillStyle = kit.stripe; for (let i = 1; i < 7; i += 2) g.fillRect(i * w / 7, 0, w / 7, h); } if (kit.band) { g.fillStyle = kit.band; g.fillRect(0, h * .34, w, h * .2); } }) })); torso.material = [mc(kit.shirt), mc(kit.shirt), mc(kit.shirt), mc(kit.shirt), tm, tm]; }
     add(new THREE.BoxGeometry(.46, .2, .26), kit.shorts, body, .86);
     add(new THREE.SphereGeometry(.16, 16, 12), kit.skin || '#e0ac69', body, 1.62);
     add(new THREE.SphereGeometry(.17, 16, 8, 0, Math.PI * 2, 0, Math.PI * .5), kit.hair || '#2b1d12', body, 1.635, 0, -.012);
     const limb = (x, y) => { const g = new THREE.Group(); g.position.set(x, y, 0); body.add(g); return g; };
-    const arms = [-.32, .32].map((x) => { const g = limb(x, 1.4); add(new THREE.BoxGeometry(.15, .24, .15).translate(0, -.1, 0), kit.shirt, g); add(new THREE.BoxGeometry(.11, .36, .11).translate(0, -.38, 0), kit.skin || '#e0ac69', g); return g; });
+    const arms = [-.32, .32].map((x) => { const g = limb(x, 1.4); add(new THREE.BoxGeometry(.15, .24, .15).translate(0, -.1, 0), kit.sleeve || kit.shirt, g); add(new THREE.BoxGeometry(.11, .36, .11).translate(0, -.38, 0), kit.skin || '#e0ac69', g); return g; });
     const legs = [-.12, .12].map((x) => { const g = limb(x, .84); add(new THREE.BoxGeometry(.19, .36, .2).translate(0, -.16, 0), kit.shorts, g); add(new THREE.BoxGeometry(.15, .46, .15).translate(0, -.55, 0), kit.socks, g); add(new THREE.BoxGeometry(.16, .1, .3).translate(0, -.8, .06), '#15191a', g); return g; });
     return { root, body, arms, legs };
+  }
+  // one-shot confetti burst (for a pick, a solve or a win)
+  const oneShots = [];
+  function popConfetti(x, y, z = 0, n = 160) {
+    if (reduce) return;
+    const im = new THREE.InstancedMesh(new THREE.PlaneGeometry(.1, .17), new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: .6 }), n);
+    const cols = ['#0fa356', '#c8f53c', '#ff5a1f', '#ffffff', '#ffd23f', '#2f8fe0'], c = new THREE.Color(), P = [], o = new THREE.Object3D();
+    for (let i = 0; i < n; i++) { const a = rnd() * Math.PI * 2, sp = 1.5 + rnd() * 3.5; P.push({ x, y, z, vx: Math.cos(a) * sp, vy: 2 + rnd() * 4.5, vz: Math.sin(a) * sp * .6, r: rnd() * 6, s: 2 + rnd() * 6 }); im.setColorAt(i, c.set(cols[i % cols.length])); }
+    scene.add(im); let age = 0;
+    oneShots.push((t, dt) => {
+      age += dt;
+      P.forEach((p, i) => { p.vy -= 5.5 * dt; const f = Math.exp(-1.4 * dt); p.vx *= f; p.vz *= f; p.vy = Math.max(p.vy, -1.6); p.x += p.vx * dt; p.y = Math.max(.02, p.y + p.vy * dt); p.z += p.vz * dt;
+        o.position.set(p.x + Math.sin(age * 3 + p.r) * .05, p.y, p.z); o.rotation.set(age * p.s + p.r, age * p.s * .7, p.r); o.updateMatrix(); im.setMatrixAt(i, o.matrix); });
+      im.instanceMatrix.needsUpdate = true;
+      if (age > 5) { scene.remove(im); im.dispose(); return false; }
+      return true;
+    });
   }
   // confetti that keeps falling through a box
   function confetti(n, w, h, d, y0 = 0) {
@@ -116,7 +134,7 @@ async function init() {
         b.position.set(X[i], H[i] / 2, 0); b.castShadow = b.receiveShadow = true; scene.add(b);
         const tr = new THREE.Mesh(new RoundedBoxGeometry(2.34, .12, 2.34, 2, .05), std(trimC[i], { metalness: .5, roughness: .3 })); tr.position.set(X[i], H[i] - .04, 0); scene.add(tr);
         const num = new THREE.Mesh(glyph(String(i + 1), .75, .12), std(i ? '#0b1a12' : '#0fa356')); num.position.set(X[i], H[i] * .48, 1.2); num.castShadow = true; scene.add(num);
-        const f = figure({ ...K[i], skin: skins[i + 1], hair: hairs[i] }); f.root.position.set(X[i], H[i], 0); f.root.rotation.y = -X[i] * .08; scene.add(f.root); figs.push(f);
+        const f = figure({ ...(p.k || K[i]), skin: skins[i + 1], hair: hairs[i] }); f.root.position.set(X[i], H[i], 0); f.root.rotation.y = -X[i] * .08; scene.add(f.root); figs.push(f);
         const c = card({ top: `0${i + 1} · captain pick`, title: p.n, sub: `${p.t} · ${p.p} · ${p.f}`, big: p.v.toFixed(1), col: i ? '#0b1a12' : '#0fa356' }, i ? 2.9 : 3.3);
         c.position.set(X[i], H[i] + 2.85 + (i ? 0 : .3), 0); scene.add(c); f.card = c;
       });
@@ -182,10 +200,19 @@ async function init() {
         const r = cv.getBoundingClientRect(); m.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
         ray.setFromCamera(m, camera); const hit = ray.intersectObject(im)[0];
         const pr = cv.parentElement.getBoundingClientRect();
-        if (hit) { const p = pd[hit.instanceId]; showTip(`<b>${p.name}</b>${p.team} · ${p.pos} · £${(p.price / 10).toFixed(1)}m<br>${p.proj.toFixed(1)} projected · ${p.own.toFixed(1)}% owned`, e.clientX - pr.left, e.clientY - pr.top); }
-        else showTip('');
+        if (hit) { const p = pd[hit.instanceId]; showTip(`<b>${p.name}</b>${p.team} · ${p.pos} · £${(p.price / 10).toFixed(1)}m<br>${p.proj.toFixed(1)} projected · ${p.own.toFixed(1)}% owned<br><i>Click to find him in the table</i>`, e.clientX - pr.left, e.clientY - pr.top); cv.style.cursor = 'pointer'; }
+        else { showTip(''); cv.style.cursor = ''; }
       });
       cv.addEventListener('pointerleave', () => showTip(''));
+      // click a dot to jump to that player in the table
+      let down = null;
+      cv.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
+      cv.addEventListener('click', (e) => {
+        if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return;
+        const r = cv.getBoundingClientRect(); m.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
+        ray.setFromCamera(m, camera); const hit = ray.intersectObject(im)[0];
+        if (hit) { const p = pd[hit.instanceId]; dispatchEvent(new CustomEvent('ffg:find-player', { detail: { name: p.name, team: p.team } })); }
+      });
       return {
         controls,
         cam: { wide: [[9, 7, 12], [0, 2.4, 0]], narrow: [[10, 9.5, 19], [0, 2.6, 0]] },
@@ -212,15 +239,25 @@ async function init() {
       cv.addEventListener('pointermove', (e) => {
         const r = cv.getBoundingClientRect(); m.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
         ray.setFromCamera(m, camera); const hit = ray.intersectObject(im)[0], pr = cv.parentElement.getBoundingClientRect();
-        if (hit) { const k = cells[hit.instanceId], row = rows[k.i]; showTip(`<b>${row.t} · GW${gws[k.j]}</b>${row.c[k.j]} · ${NAME[k.b]}`, e.clientX - pr.left, e.clientY - pr.top); } else showTip('');
+        if (hit) { const k = cells[hit.instanceId], row = rows[k.i]; showTip(`<b>${row.t} · GW${gws[k.j]}</b>${row.c[k.j]} · ${NAME[k.b]}<br><i>Click to see the full run</i>`, e.clientX - pr.left, e.clientY - pr.top); cv.style.cursor = 'pointer'; } else { showTip(''); cv.style.cursor = ''; }
+      });
+      // click a bar to highlight that team's row in the planner
+      let hlRow = -1, hlAt = -9, Tn = 0;
+      cv.addEventListener('click', (e) => {
+        const r = cv.getBoundingClientRect(); m.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
+        ray.setFromCamera(m, camera); const hit = ray.intersectObject(im)[0]; if (!hit) return;
+        const k = cells[hit.instanceId], tr = document.querySelector(`tr[data-t="${rows[k.i].t}"]`);
+        hlRow = k.i; hlAt = Tn;
+        if (tr) { tr.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' }); tr.classList.remove('hl'); void tr.offsetWidth; tr.classList.add('hl'); }
       });
       cv.addEventListener('pointerleave', () => showTip(''));
       return {
         cam: { wide: [[-3, 14, 21], [0, .8, 0]], narrow: [[0, 25, 37], [0, .5, 0]] },
         update(t) {
-          const sweep = (t * .8) % (gws.length + 2);
+          Tn = t;
+          const sweep = (t * .8) % (gws.length + 2), hl = Math.max(0, 1 - (t - hlAt) / 3);
           cells.forEach((k, idx) => {
-            const g = ease(Math.min(1, Math.max(0, (t - k.d) / .9))), glow = Math.max(0, 1 - Math.abs(sweep - k.j) * 1.4);
+            const g = ease(Math.min(1, Math.max(0, (t - k.d) / .9))), glow = Math.max(Math.max(0, 1 - Math.abs(sweep - k.j) * 1.4), k.i === hlRow ? hl * (.6 + .4 * Math.sin(t * 10)) : 0);
             o.position.set(k.x, 0, k.z); o.scale.set(.86, Math.max(.001, k.h * g * (1 + glow * .12)), .86); o.updateMatrix(); im.setMatrixAt(idx, o.matrix);
             im.setColorAt(idx, c.copy(k.col).lerp(wh, glow * .35));
           });
@@ -230,37 +267,76 @@ async function init() {
       };
     },
 
-    // captain clash: two players squaring up under coloured spotlights
+    // captain clash: two players squaring up under coloured spotlights; they react to your calls and the results
     async versus() {
       const glyph = await loadFont();
-      const side = [{ x: -2.7, k: kits.green, c: '#0fa356', ry: Math.PI / 2 - .55 }, { x: 2.7, k: kits.orange, c: '#ff5a1f', ry: -Math.PI / 2 + .55 }];
-      const figs = side.map((s, i) => {
+      const P0 = (D && D.p) || [], KITS = (D && D.kits) || {};
+      const SIDE = [{ x: -2.7, c: '#0fa356', ry: Math.PI / 2 - .55 }, { x: 2.7, c: '#ff5a1f', ry: -Math.PI / 2 + .55 }];
+      const dist = (a, b) => { const x = new THREE.Color(a), y = new THREE.Color(b); return Math.hypot(x.r - y.r, x.g - y.g, x.b - y.b) * 255; };
+      const change = (k, o) => (dist(k.shirt, o.shirt) < 120 ? (dist('#ffffff', o.shirt) < 120 ? { shirt: '#13243d', shorts: '#13243d', socks: '#13243d' } : { shirt: '#f4f4f0', shorts: '#13243d', socks: '#f4f4f0' }) : k);
+      const slots = SIDE.map((s) => {
         const ped = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.45, .55, 48), std('#ffffff', { roughness: .4 })); ped.position.set(s.x, .275, 0); ped.castShadow = ped.receiveShadow = true; scene.add(ped);
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(1.3, .06, 10, 64), std(s.c, { emissive: s.c, emissiveIntensity: .4 })); ring.rotation.x = Math.PI / 2; ring.position.set(s.x, .56, 0); scene.add(ring);
-        const f = figure({ ...s.k, skin: skins[i * 2 + 1], hair: hairs[i] }); f.root.position.set(s.x, .55, 0); f.root.rotation.y = s.ry; f.root.scale.setScalar(1.12); scene.add(f.root);
+        const ringM = std(s.c, { emissive: s.c, emissiveIntensity: .4 });
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(1.3, .06, 10, 64), ringM); ring.rotation.x = Math.PI / 2; ring.position.set(s.x, .56, 0); scene.add(ring);
         const b = beam(1.7, 9, s.c, .16); b.rotation.x = Math.PI; b.position.set(s.x, 4.5, 0); scene.add(b);
-        const p = (D || [])[i];
-        if (p) { const cd = card({ top: i ? 'Away corner' : 'Home corner', title: p.n, sub: `${p.t} · model ${(+p.v).toFixed(1)}`, col: s.c }, 3.2); cd.position.set(s.x, 3.75, 0); scene.add(cd); f.card = cd; }
-        return f;
+        return { s, ringM, b, f: null, card: null };
       });
+      function setPair(pr) {
+        if (!pr || pr.length < 2) return;
+        const kA = KITS[pr[0].t] || kits.green, kB = change(KITS[pr[1].t] || kits.orange, kA);
+        [kA, kB].forEach((k, i) => {
+          const sl = slots[i];
+          if (sl.f) scene.remove(sl.f.root); if (sl.card) scene.remove(sl.card);
+          const f = figure({ ...k, skin: skins[i * 2 + 1], hair: hairs[i] }); f.root.position.set(sl.s.x, .55, 0); f.root.rotation.y = sl.s.ry; f.root.scale.setScalar(1.12); scene.add(f.root); sl.f = f;
+          const p = pr[i], cd = card({ top: i ? 'Away corner' : 'Home corner', title: p.n, sub: `${p.t} · model ${(+p.v).toFixed(1)}`, col: SIDE[i].c }, 3.2);
+          cd.position.set(sl.s.x, 3.75, 0); scene.add(cd); sl.card = cd;
+        });
+      }
+      setPair(P0);
       const vs = new THREE.Group(); vs.position.set(0, 2.2, .3); scene.add(vs);
       const vm = new THREE.Mesh(glyph('VS', 1.05, .42), [std('#0b1a12', { roughness: .35 }), std('#c8f53c', { roughness: .4 })]); vm.castShadow = true; vs.add(vm);
       // electric arcs between the two
       const arcs = [0, 1, 2].map((k) => { const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(Array.from({ length: 14 }, () => new THREE.Vector3())), new THREE.LineBasicMaterial({ color: k === 1 ? '#c8f53c' : k ? '#ff5a1f' : '#0fa356', transparent: true })); scene.add(l); return l; });
       const floorT = tex(1024, 1024, (g, w, h) => { const gr = g.createLinearGradient(0, 0, w, 0); gr.addColorStop(0, 'rgba(15,163,86,.35)'); gr.addColorStop(.5, 'rgba(255,255,255,0)'); gr.addColorStop(1, 'rgba(255,90,31,.35)'); g.fillStyle = gr; g.beginPath(); g.arc(w / 2, h / 2, w / 2 - 4, 0, Math.PI * 2); g.fill(); });
       const disc = new THREE.Mesh(new THREE.CircleGeometry(6.5, 64), new THREE.MeshBasicMaterial({ map: floorT, transparent: true, depthWrite: false })); disc.rotation.x = -Math.PI / 2; disc.position.y = .01; scene.add(disc);
-      let nextArc = 0;
+      let nextArc = 0, T = 0;
+      const st = { pick: -1, at: -9, win: -1 };
+      const apply = (d) => {
+        if (!d) return;
+        if (d.pair) setPair(d.pair);
+        st.pick = d.side === 'a' ? 0 : d.side === 'b' ? 1 : -1;
+        st.win = d.win === 'a' ? 0 : d.win === 'b' ? 1 : -1;
+        if (d.burst && st.pick >= 0) { st.at = T; popConfetti(SIDE[st.pick].x, 3, 0, 140); }
+        if (st.win >= 0 && !st.shown) { st.shown = true; popConfetti(SIDE[st.win].x, 4.2, 0, 220); }
+      };
+      apply(window.__ffgClash); addEventListener('ffg:clash', (e) => apply(e.detail));
       return {
         cam: { wide: [[0, 3.1, 12.5], [0, 2.1, 0]], narrow: [[0, 4, 22], [0, 2.5, 0]] },
         update(t) {
+          T = t;
           const beat = Math.pow(Math.max(0, Math.sin(t * 2.2)), 18);
           vs.scale.setScalar(1 + beat * .18); vs.rotation.y = Math.sin(t * .9) * .35; vs.position.y = 2.2 + Math.sin(t * 1.6) * .1;
-          figs.forEach((f, i) => {
-            const k = t * 6 + i * 1.7, flex = (t + i * 2.5) % 6 < 1.2;
-            f.root.position.y = .55 + Math.abs(Math.sin(k)) * .06;
-            f.arms.forEach((a, j) => { a.rotation.x = flex ? -2.9 : -1.35 + Math.sin(k + j * Math.PI) * .3; a.rotation.z = (j ? 1 : -1) * (flex ? .5 : .15); });
-            f.legs.forEach((l, j) => { l.rotation.x = Math.sin(k + j * Math.PI) * .12; });
-            if (f.card) f.card.position.y = 3.75 + Math.sin(t * 1.3 + i) * .07;
+          slots.forEach((sl, i) => {
+            const f = sl.f; if (!f) return;
+            const picked = st.pick === i, other = st.pick >= 0 && !picked, won = st.win === i, lost = st.win >= 0 && !won;
+            const fresh = t - st.at < 2.8, cheer = won || (picked && fresh), slump = lost || (other && fresh);
+            const k = t * 6 + i * 1.7, flex = !slump && (picked || (t + i * 2.5) % 6 < 1.2);
+            f.body.rotation.x += ((slump ? .38 : 0) - f.body.rotation.x) * .12;
+            if (cheer) {
+              f.root.position.y = .55 + Math.abs(Math.sin(t * 7.5 + i)) * .5;
+              f.arms.forEach((a, j) => { a.rotation.x = -2.85 + Math.sin(t * 10 + j) * .2; a.rotation.z = (j ? 1 : -1) * .4; });
+            } else if (slump) {
+              f.root.position.y = .55;
+              f.arms.forEach((a, j) => { a.rotation.x += (.15 - a.rotation.x) * .1; a.rotation.z = (j ? 1 : -1) * .08; });
+            } else {
+              f.root.position.y = .55 + Math.abs(Math.sin(k)) * .06;
+              f.arms.forEach((a, j) => { a.rotation.x = flex ? -2.9 : -1.35 + Math.sin(k + j * Math.PI) * .3; a.rotation.z = (j ? 1 : -1) * (flex ? .5 : .15); });
+            }
+            f.legs.forEach((l, j) => { l.rotation.x = slump ? 0 : Math.sin(k + j * Math.PI) * .12; });
+            const hot = picked || won, cold = (other && !won) || lost;
+            sl.ringM.emissiveIntensity = hot ? 1.6 + Math.sin(t * 6) * .5 : cold ? .08 : .4;
+            sl.b.material.uniforms.o.value = hot ? .36 : cold ? .05 : .16;
+            if (sl.card) { sl.card.position.y = 3.75 + Math.sin(t * 1.3 + i) * .07; sl.card.material.opacity = cold ? .55 : 1; }
           });
           if (t > nextArc) {
             nextArc = t + .07;
@@ -274,24 +350,53 @@ async function init() {
       };
     },
 
-    // guess the player: a silhouette on a turntable, clues orbiting
+    // guess the player: a silhouette on a turntable; each clue you crack fills it in, solving it reveals him
     async mystery() {
       const glyph = await loadFont();
+      const KITS = (D && D.kits) || {};
       const T = new THREE.Group(); scene.add(T);
       const plate = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 1.9, .32, 56), std('#0b1a12', { roughness: .35, metalness: .3 })); plate.position.y = .16; plate.castShadow = plate.receiveShadow = true; T.add(plate);
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(1.75, .05, 10, 72), std('#c8f53c', { emissive: '#c8f53c', emissiveIntensity: .7 })); rim.rotation.x = Math.PI / 2; rim.position.y = .33; T.add(rim);
+      const rimM = std('#c8f53c', { emissive: '#c8f53c', emissiveIntensity: .7 });
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(1.75, .05, 10, 72), rimM); rim.rotation.x = Math.PI / 2; rim.position.y = .33; T.add(rim);
       const shadowMat = new THREE.MeshStandardMaterial({ color: '#122219', roughness: .32, metalness: .35 });
-      const f = figure(kits.green, shadowMat); f.root.position.y = .32; f.root.scale.setScalar(1.45); T.add(f.root);
-      f.arms[0].rotation.z = -.25; f.arms[1].rotation.z = .25;
+      let f = null;
+      const dim = (kit) => { const d = new THREE.Color('#0b1a12'), o = {}; ['shirt', 'shorts', 'socks', 'stripe', 'sleeve', 'band'].forEach((k) => { if (kit[k]) o[k] = '#' + new THREE.Color(kit[k]).lerp(d, .55).getHexString(); }); return o; };
+      const setFig = (kit, mat, skin) => {
+        if (f) T.remove(f.root);
+        f = figure({ ...kit, skin: skin || '#e0ac69', hair: '#1a1a1a' }, mat); f.root.position.y = .32; f.root.scale.setScalar(1.45); T.add(f.root);
+        f.arms[0].rotation.z = -.25; f.arms[1].rotation.z = .25;
+      };
+      setFig(kits.green, shadowMat);
       const back = new THREE.DirectionalLight(0xc8f53c, 3.2); back.position.set(2, 5, -7); scene.add(back);
       const b = beam(2.1, 10, '#ffffff', .28); b.rotation.x = Math.PI; b.position.y = 5; scene.add(b);
       const q = new THREE.Mesh(glyph('?', 1.5, .45), [std('#0fa356', { roughness: .3 }), std('#0a7a40')]); q.position.set(2.5, 3.3, 0); scene.add(q);
-      const clues = ['TEAM ?', 'POS ?', '£?.?M', 'GOALS ?', 'ASSISTS ?', 'OWNED ?%'].map((txt, i) => { const s = chip(txt, i % 2 ? '#0b1a12' : '#ffffff', i % 2 ? '#c8f53c' : '#0b1a12', 1.25); scene.add(s); return s; });
+      const LABEL = ['TEAM ?', 'POS ?', '£?.?M', 'GOALS ?', 'ASSISTS ?', 'OWNED ?%'];
+      const mk = (i, txt, ok) => chip(txt, ok ? '#0fa356' : i % 2 ? '#0b1a12' : '#ffffff', ok ? '#ffffff' : i % 2 ? '#c8f53c' : '#0b1a12', ok ? 1.42 : 1.25);
+      const clues = LABEL.map((txt, i) => { const s = mk(i, txt, false); scene.add(s); return s; });
+      const shown = [];
+      let Tm = 0, pulse = -9, team = null, done = false, won = false, nameCard = null;
+      const apply = (d) => {
+        if (!d) return;
+        (d.clues || []).forEach((c, i) => { if (c.ok && !shown[i]) { shown[i] = 1; scene.remove(clues[i]); clues[i] = mk(i, c.v, true); scene.add(clues[i]); } });
+        if (d.team && !team && !d.done) { team = d.team; setFig(dim(KITS[team] || kits.green), null, '#4a3a2c'); }
+        if (d.done && !done) {
+          done = true; won = d.won; setFig(KITS[d.t] || kits.green, null, '#c68642');
+          q.visible = false; b.material.uniforms.c.value.set(won ? '#c8f53c' : '#ffffff'); back.color.set(won ? '#c8f53c' : '#ffffff');
+          nameCard = card({ top: won ? 'Got him' : 'It was', title: d.name, sub: d.sub || '', col: won ? '#0fa356' : '#ff5a1f' }, 3.4); nameCard.position.set(0, 4.15, 2.4); scene.add(nameCard);
+          if (won && d.burst) popConfetti(0, 3.5, 0, 240);
+        }
+        if (d.burst) pulse = Tm;
+      };
+      apply(window.__ffgGuess); addEventListener('ffg:guess', (e) => apply(e.detail));
       return {
         cam: { wide: [[0, 2.9, 11.5], [0, 2, 0]], narrow: [[0, 3.6, 17.5], [0, 2.3, 0]] },
         update(t) {
-          T.rotation.y = t * .5;
-          q.rotation.y = Math.sin(t * .8) * .6 + .3; q.position.y = 3.3 + Math.sin(t * 1.5) * .15;
+          Tm = t;
+          T.rotation.y = t * (done ? .3 : .5);
+          rimM.emissiveIntensity = .7 + Math.max(0, 1 - (t - pulse) * 1.4) * 3;
+          q.rotation.y = Math.sin(t * .8) * .6 + .3 + Math.max(0, 1 - (t - pulse) * 1.2) * 6; q.position.y = 3.3 + Math.sin(t * 1.5) * .15;
+          if (done && won) { f.root.position.y = .32 + Math.abs(Math.sin(t * 6)) * .25; f.arms.forEach((a, j) => { a.rotation.x = -2.8 + Math.sin(t * 9 + j) * .2; a.rotation.z = (j ? 1 : -1) * .4; }); }
+          if (nameCard) nameCard.position.y = 4.15 + Math.sin(t * 1.3) * .08;
           clues.forEach((s, i) => { const a = t * .45 + i / clues.length * Math.PI * 2; s.position.set(Math.cos(a) * 3, 1.1 + (i % 3) * .75 + Math.sin(t + i) * .08, Math.sin(a) * 1.8); });
         },
       };
@@ -347,6 +452,7 @@ async function init() {
     const t = tt ?? clock.getElapsedTime(), dt = Math.min(.05, t - last); last = t;
     if (!S.controls) { camera.position.set(base.x + mx * 1.6 + Math.sin(t * .15) * .4, base.y - my * .8, base.z); camera.lookAt(look); }
     S.update(t, dt);
+    for (let i = oneShots.length - 1; i >= 0; i--) if (!oneShots[i](t, dt)) oneShots.splice(i, 1);
     renderer.render(scene, camera);
   }
   if (reduce) { frame(8); cv.classList.add('live'); return; }

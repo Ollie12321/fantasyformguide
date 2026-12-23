@@ -502,3 +502,6 @@ main > .panel + .panel { margin-top: 20px; }
 @media (max-width: 900px) { .hero.tod-night::after { background: linear-gradient(180deg, rgba(8, 16, 28, .2) 0%, rgba(8, 16, 28, .9) 10%, rgba(8, 16, 28, .9) 58%, rgba(8, 16, 28, 0) 70%); } }
 .hero.tod-night::after { -webkit-mask-image: linear-gradient(90deg, #000 0, #000 46%, transparent 66%), linear-gradient(180deg, #000 72%, transparent 100%); mask-image: linear-gradient(90deg, #000 0, #000 46%, transparent 66%), linear-gradient(180deg, #000 72%, transparent 100%); -webkit-mask-composite: source-in; mask-composite: intersect; }
 .tod-night .sports .sp:not(.on) { background: rgba(255, 255, 255, .94); color: var(--ink); }
+tr.hl > * { animation: rowhl 2.6s ease-out; }
+@keyframes rowhl { 0%, 30% { background: rgba(200, 245, 60, .55); } 100% { background: transparent; } }
+.share-row { display: flex; gap: 10px; flex-wrap: wrap; }

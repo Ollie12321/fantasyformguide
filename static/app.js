@@ -58,6 +58,39 @@
     toastEl.textContent = msg; toastEl.classList.add('show');
     clearTimeout(toastEl._t); toastEl._t = setTimeout(function () { toastEl.classList.remove('show'); }, 1800);
   }
+  function emit(name, key, detail) { window[key] = detail; try { window.dispatchEvent(new CustomEvent(name, { detail: detail })); } catch (e) {} }
+  // ---------- image share cards (drawn on a canvas, shared as a PNG where the phone allows it)
+  function drawCard(spec) {
+    var c = document.createElement('canvas'), W = 1080, H = 1350; c.width = W; c.height = H;
+    var g = c.getContext('2d'), F = function (w, s, it) { return (it ? 'italic ' : '') + w + ' ' + s + 'px "Archivo", sans-serif'; };
+    var bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#e9f7dc'); bg.addColorStop(.5, '#f4f7ef'); bg.addColorStop(1, '#fff3ea'); g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    // faint pitch markings behind everything
+    g.save(); g.strokeStyle = 'rgba(15,163,86,.13)'; g.lineWidth = 10; g.beginPath(); g.arc(W / 2, H - 120, 330, Math.PI, 0); g.stroke();
+    g.beginPath(); g.moveTo(0, H - 120); g.lineTo(W, H - 120); g.stroke(); g.strokeRect(W / 2 - 300, H - 470, 600, 350); g.restore();
+    g.fillStyle = '#0b1a12'; g.fillRect(0, 0, W, 150);
+    g.fillStyle = '#c8f53c'; g.fillRect(0, 150, W, 12);
+    g.font = F(900, 54); g.fillStyle = '#fff'; g.fillText('FANTASY', 70, 98); var w1 = g.measureText('FANTASY ').width;
+    g.font = F(900, 54, 1); g.fillStyle = '#c8f53c'; g.fillText('FORM', 70 + w1, 98); var w2 = g.measureText('FORM ').width;
+    g.font = F(900, 54); g.fillStyle = '#fff'; g.fillText('GUIDE', 70 + w1 + w2, 98);
+    g.fillStyle = '#0fa356'; g.font = F(800, 40); g.fillText(spec.kicker.toUpperCase(), 70, 260);
+    g.fillStyle = '#0b1a12'; g.font = F(900, 96); g.fillText(spec.title.toUpperCase(), 66, 360);
+    g.fillStyle = spec.scoreCol || '#0fa356'; g.font = F(900, 170, 1); g.textAlign = 'right'; g.fillText(spec.score, W - 70, 380); g.textAlign = 'left';
+    spec.draw(g, F, W, H);
+    g.fillStyle = '#0b1a12'; g.beginPath(); g.roundRect(70, H - 170, W - 140, 100, 50); g.fill();
+    g.fillStyle = '#c8f53c'; g.font = F(800, 40); g.textAlign = 'center'; g.fillText(spec.url, W / 2, H - 106); g.textAlign = 'left';
+    return c;
+  }
+  function shareImage(canvas, text, name) {
+    canvas.toBlob(function (blob) {
+      if (!blob) { share(text); return; }
+      var file = null; try { file = new File([blob], name, { type: 'image/png' }); } catch (e) {}
+      if (file && navigator.canShare && navigator.canShare({ files: [file] })) { navigator.share({ files: [file], text: text }).catch(function () {}); return; }
+      var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+      if (navigator.clipboard) navigator.clipboard.writeText(text).catch(function () {});
+      toast('Image saved, caption copied');
+    }, 'image/png');
+  }
   function share(text) {
     if (navigator.share) { navigator.share({ text: text }).catch(function () {}); return; }
     if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { toast('Copied. Paste it anywhere'); });
@@ -143,12 +176,22 @@
       });
     });
     priceEl.addEventListener('change', render); q.addEventListener('input', render); render();
+    // the galaxy sends a click here: filter to that player and bring the row into view
+    window.addEventListener('ffg:find-player', function (e) {
+      q.value = e.detail.name; posV = ''; $$('#f-pos button').forEach(function (o) { o.classList.toggle('on', !o.getAttribute('data-v')); });
+      priceEl.value = '999'; render();
+      var tr = $('#ptable tbody tr'); var box = $('#ptable');
+      if (box) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (tr) { tr.classList.remove('hl'); void tr.offsetWidth; tr.classList.add('hl'); }
+      track('galaxy_click');
+    });
   }
 
   /* ---------- Captain Clash ---------- */
   var clashBox = $('#clash');
   if (clashBox) {
     var CD = JSON.parse($('#clashdata').textContent), picks = store.get('ffg_clash', {}), seen = store.get('ffg_clash_seen', {});
+    var pp = function (p) { return { n: p.name, t: p.team, v: p.proj }; };
     var status = function (g) { return g.results ? 'done' : (new Date() < new Date(g.deadline) ? 'open' : 'locked'); };
     var right = function (g, i, side) {
       var p = g.pairs[i], ra = g.results[p.a.id], rb = g.results[p.b.id];
@@ -185,7 +228,7 @@
             return j === 0 ? btn + '<div class="vs-mid">VS</div>' : btn;
           }).join('') + '</div>';
         });
-        if (mine.filter(Boolean).length) html += '<div class="share-row"><button class="btn ghost" data-share="' + g.gw + '">Share my card</button></div>';
+        if (mine.filter(Boolean).length) html += '<div class="share-row"><button class="btn hot" data-share-img="' + g.gw + '">Share my card</button><button class="btn ghost" data-share="' + g.gw + '">Copy as text</button></div>';
         html += '</section>';
       });
       clashBox.innerHTML = html;
@@ -196,6 +239,8 @@
           track('clash_pick', { gw: gw });
           var all = picks[gw].filter(Boolean).length === CD.gws.filter(function (g) { return String(g.gw) === gw; })[0].pairs.length;
           renderClash();
+          var gp = CD.gws.filter(function (g) { return String(g.gw) === gw; })[0].pairs[i];
+          emit('ffg:clash', '__ffgClash', { pair: [pp(gp.a), pp(gp.b)], side: side, burst: true });
           var nb = $('.vs-p[data-gw="' + gw + '"][data-i="' + i + '"][data-side="' + side + '"]');
           if (nb) burstAt(nb, all ? 140 : 30);
           toast(all ? 'All calls locked in. Good luck!' : 'Call saved');
@@ -214,8 +259,36 @@
           track('clash_share', { gw: gw });
         });
       });
+      $$('[data-share-img]', clashBox).forEach(function (b) {
+        b.addEventListener('click', function () {
+          var gw = +b.getAttribute('data-share-img'), g = CD.gws.filter(function (x) { return x.gw === gw; })[0], mine = picks[gw] || [], t = tally();
+          var rows = g.pairs.map(function (p, i) { var side = mine[i]; if (!side) return null; return { me: p[side].name, them: p[side === 'a' ? 'b' : 'a'].name, ok: g.results ? right(g, i, side) : null }; }).filter(Boolean);
+          var cv = drawCard({ kicker: 'Captain Clash · GW' + gw, title: 'My calls', score: g.results ? t.streak + '🔥' : rows.length + '/' + g.pairs.length, scoreCol: '#ff5a1f', url: 'fantasyformguide.com/captain-clash',
+            draw: function (c, F, W) {
+              rows.forEach(function (r, k) {
+                var y = 470 + k * 190;
+                c.fillStyle = '#ffffff'; c.beginPath(); c.roundRect(70, y, W - 140, 160, 34); c.fill();
+                c.fillStyle = r.ok === null ? '#c8f53c' : r.ok ? '#0fa356' : '#ff5a1f'; c.beginPath(); c.roundRect(96, y + 30, 100, 100, 26); c.fill();
+                c.fillStyle = r.ok === null ? '#0b1a12' : '#fff'; c.font = F(900, 62); c.textAlign = 'center'; c.fillText(r.ok === null ? '?' : r.ok ? '✓' : '✗', 146, y + 102); c.textAlign = 'left';
+                c.fillStyle = '#0b1a12'; c.font = F(900, 54); c.fillText(r.me.toUpperCase(), 232, y + 82);
+                c.fillStyle = '#4d6156'; c.font = F(700, 34); c.fillText('over ' + r.them, 234, y + 128);
+              });
+              c.fillStyle = '#4d6156'; c.font = F(700, 38); c.fillText(g.results ? 'Streak ' + t.streak + ' · best ' + t.best + ' · ' + t.ok + '/' + t.tot + ' right' : 'Locked in. Can you beat me?', 70, 470 + Math.max(1, rows.length) * 190 + 40);
+            } });
+          shareImage(cv, 'My Captain Clash calls for GW' + gw + '. Play free: https://fantasyformguide.com/captain-clash/', 'captain-clash-gw' + gw + '.png');
+          track('clash_share_img', { gw: gw });
+        });
+      });
     };
     renderClash();
+    // tell the 3D arena what to show: the latest gameweek's first clash, your call and the result
+    (function () {
+      var g = CD.gws[CD.gws.length - 1]; if (!g || !g.pairs.length) return;
+      var mine = picks[g.gw] || [], i = mine[0] ? 0 : mine.findIndex(Boolean); if (i < 0) i = 0;
+      var p = g.pairs[i], d = { pair: [pp(p.a), pp(p.b)], side: mine[i] || null };
+      if (g.results) d.win = g.results[p.a.id] >= g.results[p.b.id] ? 'a' : 'b';
+      emit('ffg:clash', '__ffgClash', d);
+    })();
     CD.gws.forEach(function (g) {
       if (g.results && !seen[g.gw] && (picks[g.gw] || []).some(function (s, i) { return s && right(g, i, s); })) {
         seen[g.gw] = 1; store.set('ffg_clash_seen', seen); setTimeout(function () { burst(null, null, 200, 11); toast('Results are in!'); }, 400);
@@ -272,7 +345,7 @@
       if (S.done) {
         html += '<div class="result' + (S.won ? '' : ' lost') + '"><p class="kicker">' + (S.won ? 'Got him in ' + S.guesses.length : 'Unlucky') + '</p><h2>' + esc(T.n) + '</h2>' +
           '<p>' + esc(T.t) + ' · ' + T.p + ' · £' + (T.c / 10).toFixed(1) + 'm · ' + T.g + ' goals · ' + T.a + ' assists · ' + T.s + ' pts</p>' +
-          '<div class="cta-row"><button class="btn hot" id="g-share">Share result</button><a class="btn ghost" href="/captain-clash/">Play Captain Clash</a></div>' +
+          '<div class="cta-row"><button class="btn hot" id="g-share-img">Share result card</button><button class="btn ghost" id="g-share">Copy as text</button><a class="btn ghost" href="/captain-clash/">Play Captain Clash</a></div>' +
           '<p class="muted">New player at midnight.</p></div>';
       }
       gBox.innerHTML = html;
@@ -296,6 +369,22 @@
         });
         if (S.guesses.length) inp.focus({ preventScroll: true });
       }
+      emitGuess(false);
+      var shareImg = $('#g-share-img');
+      if (shareImg) shareImg.addEventListener('click', function () {
+        var rowsG = S.guesses.map(function (id) { return cells(byId[id]).map(function (c) { return c.cls; }); });
+        var cv = drawCard({ kicker: 'Guess the Player #' + (dayIdx + 1), title: S.won ? 'Solved' : 'Stumped', score: (S.won ? S.guesses.length : 'X') + '/' + MAX, scoreCol: S.won ? '#0fa356' : '#ff5a1f', url: 'fantasyformguide.com/guess',
+          draw: function (c, F, W) {
+            var labels = ['TEAM', 'POS', 'PRICE', 'GOALS', 'AST', 'OWN'], sz = 118, gap = 22, x0 = (W - (sz * 6 + gap * 5)) / 2, y0 = 470;
+            c.fillStyle = '#4d6156'; c.font = F(800, 26); c.textAlign = 'center';
+            labels.forEach(function (l, j) { c.fillText(l, x0 + j * (sz + gap) + sz / 2, y0 - 18); });
+            rowsG.forEach(function (r, k) { r.forEach(function (cl, j) { c.fillStyle = cl === 'y' ? '#0fa356' : cl === 'c' ? '#ffd23f' : '#2b3a31'; c.beginPath(); c.roundRect(x0 + j * (sz + gap), y0 + k * (sz * .78 + gap), sz, sz * .78, 22); c.fill(); }); });
+            c.textAlign = 'left'; c.fillStyle = '#4d6156'; c.font = F(700, 38);
+            c.fillText('Streak ' + stats.streak + ' · solved ' + stats.won + '/' + stats.played, x0, y0 + rowsG.length * (sz * .78 + gap) + 50);
+          } });
+        shareImage(cv, 'Guess the Player #' + (dayIdx + 1) + ' ' + (S.won ? S.guesses.length : 'X') + '/' + MAX + '. Can you do better? https://fantasyformguide.com/guess/', 'guess-the-player-' + (dayIdx + 1) + '.png');
+        track('guess_share_img');
+      });
       var shareBtn = $('#g-share');
       if (shareBtn) shareBtn.addEventListener('click', function () {
         var grid = S.guesses.map(function (id) { return cells(byId[id]).map(function (c) { return emoji[c.cls]; }).join(''); }).join('\n');
@@ -303,11 +392,18 @@
         track('guess_share');
       });
     };
+    // tell the 3D mystery player which clues are cracked
+    var emitGuess = function (burst) {
+      var vals = [T.t, T.p, '£' + (T.c / 10).toFixed(1) + 'M', T.g + ' GOALS', T.a + ' ASSISTS', T.o.toFixed(1) + '% OWNED'], ok = [0, 0, 0, 0, 0, 0];
+      S.guesses.forEach(function (id) { var g = byId[id]; if (g) cells(g).forEach(function (c, j) { if (c.cls === 'y') ok[j] = 1; }); });
+      if (S.done) ok = [1, 1, 1, 1, 1, 1];
+      emit('ffg:guess', '__ffgGuess', { clues: vals.map(function (v, j) { return { v: v, ok: !!ok[j] }; }), team: ok[0] ? T.t : null, t: T.t, done: S.done, won: S.won, name: T.n, sub: T.t + ' · ' + T.p + ' · £' + (T.c / 10).toFixed(1) + 'm', burst: burst });
+    };
     var pick = function (id) {
       if (S.done || S.guesses.indexOf(id) > -1) return;
       S.guesses.push(id); store.set('ffg_guess', S);
       if (id === targetId) finish(true); else if (S.guesses.length >= MAX) finish(false);
-      renderGuess();
+      renderGuess(); emitGuess(true);
       if (!S.done) { var last = $$('.g-row:not(.empty)').pop(); if (last && $$('.y', last).length >= 3) burstAt(last, 24); }
     };
     renderGuess();

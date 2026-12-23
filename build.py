@@ -566,7 +566,7 @@ def build(cache=False):
 <td>{esc(p['fx'])}</td><td class="n">{price(p['price'])}</td><td class="n">{p['own']:.1f}%</td><td class="n meter" style="--w:{p['proj'] / pool[0]['proj'] * 100:.0f}%"><span>{p['proj']:.1f}</span></td></tr>"""
         for i, p in enumerate(pool[:25])
     )
-    podium = [{"n": p["name"], "t": p["team"], "p": p["pos"], "f": p["fx"], "v": round(p["proj"], 1)} for p in pool[:3]]
+    podium = [{"n": p["name"], "t": p["team"], "p": p["pos"], "f": p["fx"], "v": round(p["proj"], 1), "k": kit_for(p["team"])} for p in pool[:3]]
     body = vis_head("podium", podium, f"FPL · Gameweek {gw}", "Captain rankings",
                      f"Every available player ranked by projected points for Gameweek {gw}. Doubles count both games.", stamp) + f"""
 <div class="tablebox"><table class="grid"><thead><tr><th>#</th><th>Player</th><th>Fixture</th><th class="n">Price</th><th class="n">Owned</th><th class="n">Proj.</th></tr></thead><tbody>{rows}</tbody></table></div>
@@ -607,7 +607,7 @@ def build(cache=False):
             total += score
             band = 1 if score > 0.8 else 2 if score > 0.25 else 3 if score > -0.25 else 4 if score > -0.8 else 5
             cells.append(f"<td class='fd f{band}' title='Expected goal difference {score:+.2f}'>{'<br>'.join(parts)}</td>")
-        frows.append((total, f"<tr><th scope='row'>{esc(t['name'])}</th>{''.join(cells)}<td class='n run'>{total:+.1f}</td></tr>",
+        frows.append((total, f"<tr data-t='{esc(t['short_name'])}'><th scope='row'>{esc(t['name'])}</th>{''.join(cells)}<td class='n run'>{total:+.1f}</td></tr>",
                       {"t": t["short_name"], "b": [int(c.split("fd f")[1][0]) for c in cells], "c": [re.sub(r"<[^>]+>", " ", c.split(">", 1)[1].rsplit("</td>", 1)[0]).replace("  ", " ").strip() for c in cells], "r": round(total, 1)}))
     frows.sort(key=lambda r: -r[0])
     sky = {"g": list(future_gws), "rows": [r[2] for r in frows]}
@@ -621,7 +621,8 @@ def build(cache=False):
 
     # ---- captain clash
     cur = next((g for g in clashes["gws"] if g["gw"] == gw), clashes["gws"][-1]) if clashes.get("gws") else None
-    vs = [{"n": cur["pairs"][0][k]["name"], "t": cur["pairs"][0][k]["team"], "v": cur["pairs"][0][k]["proj"]} for k in ("a", "b")] if cur and cur["pairs"] else []
+    all_kits = {t["short_name"]: kit_for(t["short_name"]) for t in teams.values()}
+    vs = {"p": [{"n": cur["pairs"][0][k]["name"], "t": cur["pairs"][0][k]["team"], "v": cur["pairs"][0][k]["proj"]} for k in ("a", "b")] if cur and cur["pairs"] else [], "kits": all_kits}
     body = vis_head("versus", vs, "Free game · new every gameweek", "Captain Clash",
                      "Three head-to-heads. Call which player scores more FPL points this gameweek. Get them right to build your streak.") + f"""
 <div id="clash" class="clash"></div>
@@ -644,7 +645,7 @@ def build(cache=False):
         "players": [{"i": p["id"], "n": p["name"], "t": p["team"], "p": p["pos"], "c": p["price"], "g": p["goals"], "a": p["assists"], "o": p["own"], "s": p["pts"]} for p in gpool],
         "targets": [p["id"] for p in targets],
     }
-    body = vis_head("mystery", None, "Daily puzzle · new at midnight", "Guess the Player",
+    body = vis_head("mystery", {"kits": all_kits}, "Daily puzzle · new at midnight", "Guess the Player",
                      "Name today's mystery Premier League player in six guesses. Each guess shows how close you are on team, position, price, goals, assists and ownership.") + f"""
 <div id="guess" class="guess"></div>
 <section class="panel howto"><h2>Reading the clues</h2><ul>
