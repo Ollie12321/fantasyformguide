@@ -422,7 +422,7 @@ def build(cache=False):
     stage_data = json.dumps([{"n": p["name"], "t": p["team"], "p": p["pos"], "v": round(p["proj"], 1), "f": p["fx"]} for p in pool[:3]])
     body = f"""
 <section class="hero">
-  <canvas id="stage" data-cards='{esc(stage_data)}' aria-hidden="true"></canvas>
+  <canvas id="stage" data-scene="football" data-cards='{esc(stage_data)}' aria-hidden="true"></canvas>
   <div class="hero-l">
     <p class="kicker">FPL · Gameweek {gw}</p>
     <h1 class="mega">Gameweek {gw}<br><em>form guide</em></h1>
@@ -592,18 +592,18 @@ def build(cache=False):
                                   "The main fantasy football games for UK players: free official games like FPL, FPL Draft and UCL Fantasy, plus paid fantasy sites (18+).", body))
 
     # ---- coming soon: other sports
-    def soon_page(sport, kicker, title, lede, season, feats, note):
+    def soon_page(sport, kicker, title, lede, season, feats, note, card):
         feat_html = "".join(f'<div class="feat"><span class="feat-n">{i + 1:02d}</span><b>{esc(t)}</b><p>{esc(d)}</p></div>' for i, (t, d) in enumerate(feats))
         return f"""
-<section class="soon">
-  <div class="soon-l">
+<section class="hero">
+  <canvas id="stage" data-scene="{sport}" data-cards='{esc(json.dumps([card]))}' aria-hidden="true"></canvas>
+  <div class="hero-l">
     <p class="kicker">{esc(kicker)}</p>
     <h1 class="mega">{title}</h1>
     <p class="lede">{lede}</p>
     <div class="cta-row"><a class="btn hot" href="/captain-clash/">Play Captain Clash</a><a class="btn ghost" href="/guess/">Today's player puzzle</a></div>
     <p class="fine">{esc(note)}</p>
   </div>
-  <div class="soon-r" aria-hidden="true"><div class="soon-card {sport}"><div class="soon-icon">{ICONS[sport]}</div><span class="soon-tag">Coming soon</span><b>{esc(season)}</b></div></div>
 </section>
 <h2 class="sec rv">What's coming</h2>
 <section class="feats rv">{feat_html}</section>
@@ -618,7 +618,8 @@ def build(cache=False):
                    ("Team news tracker", "Who has been named to start and who is on the bench, updated as each squad is announced."),
                    ("Captain shortlist", "The players most likely to rack up points this round, ranked."),
                    ("Rugby Guess the Player", "A daily mystery player puzzle for the Championship.")],
-                  "England, France, Ireland, Italy, Scotland and Wales over five rounds from February to March. Not affiliated with Six Nations Rugby."), "sport-soon"))
+                  "England, France, Ireland, Italy, Scotland and Wales over five rounds from February to March. Not affiliated with Six Nations Rugby.",
+                  {"k": "soon", "a": "FANTASY", "b": "SIX NATIONS", "d": "FEB 2027", "c": "#0b4f2e", "c2": "#1f8a55"}), "sport-soon"))
 
     write("/f1/", page("/f1/", f"F1 Fantasy 2027 Tips and Picks: Coming Soon | {SITE_NAME}",
         "F1 Fantasy tips for the 2027 season, race by race: the best drivers and constructors for your budget and when to use your boosts.",
@@ -629,7 +630,8 @@ def build(cache=False):
                    ("Value picks", "Who scores the most for their price, so your budget goes further."),
                    ("Boost and chip timing", "Which race weekends suit your boosts and chips best."),
                    ("Head-to-head game", "A Captain Clash for race weekends: call which driver scores more.")],
-                  "The 2027 season starts in March. Not affiliated with Formula 1."), "sport-soon"))
+                  "The 2027 season starts in March. Not affiliated with Formula 1.",
+                  {"k": "soon", "a": "FANTASY", "b": "F1 FANTASY", "d": "MAR 2027", "c": "#c3122d", "c2": "#ff4d2e"}), "sport-soon"))
 
     # ---- static pages
     write("/about/", page("/about/", f"About and Method | {SITE_NAME}",
