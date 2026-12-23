@@ -30,8 +30,9 @@ async function init() {
   const updaters = [], sims = [];
   const uTime = { value: 0 }, uHype = { value: 0 }, uSide = { value: .5 }, uNight = { value: 0 };
   let hypeUntil = -9;
-  const sfx = { roar() {}, whistle() {}, kick() {}, tick() {} };
-  const roar = (s = 4, side = .5) => { hypeUntil = uTime.value + s; uSide.value = side; sfx.roar(s); };
+  const sfx = { roar() {}, whistle() {}, kick() {}, tick() {}, sigh() {} };
+  const standGroups = [];
+  const roar = (s = 4, side = .5) => { hypeUntil = uTime.value + s; uSide.value = side; sfx.roar(s, side); };
 
   // ---------- time of day: the sun sits where it really is over England right now
   const RAD = Math.PI / 180;
@@ -62,14 +63,15 @@ async function init() {
   const pmrem = new THREE.PMREMGenerator(renderer), envScene = new THREE.Scene();
   envScene.add(new THREE.Mesh(sky.geometry, sky.material));
   scene.environment = pmrem.fromScene(envScene, 0, .1, 1000).texture;
-  scene.environmentIntensity = night ? .1 : dusk ? .3 : rain ? .4 : .32;
+  const F1N = SCENE === 'f1' && night;
+  scene.environmentIntensity = F1N ? .22 : night ? .1 : dusk ? .3 : rain ? .4 : .32;
   const fogCol = night ? 0x0b1526 : dusk ? 0xe8b48c : rain ? 0xaab4b8 : 0xdcebf2;
-  scene.fog = new THREE.Fog(fogCol, rain ? 55 : 80, rain ? 165 : 210);
+  scene.fog = new THREE.Fog(fogCol, rain ? 55 : F1N ? 110 : 80, rain ? 165 : F1N ? 330 : 210);
 
   // ---------- lights
-  const hemi = night ? new THREE.HemisphereLight(0x4a5c88, 0x0a140e, .16) : dusk ? new THREE.HemisphereLight(0xffcfa8, 0x3a5a30, .55) : new THREE.HemisphereLight(0xd8f1ff, 0x4a8a3c, rain ? .85 : .62);
+  const hemi = night ? new THREE.HemisphereLight(0x5a6c98, 0x0e1a12, F1N ? .3 : .16) : dusk ? new THREE.HemisphereLight(0xffcfa8, 0x3a5a30, .55) : new THREE.HemisphereLight(0xd8f1ff, 0x4a8a3c, rain ? .85 : .62);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(night ? 0xeef3ff : dusk ? 0xffb27a : 0xfff1d2, night ? 1.25 : dusk ? 2.3 : rain ? 1.1 : 2.35);
+  const sun = new THREE.DirectionalLight(night ? 0xeef3ff : dusk ? 0xffb27a : 0xfff1d2, night ? (F1N ? 1.3 : 1.25) : dusk ? 2.3 : rain ? 1.1 : 2.35);
   if (night) sun.position.set(-8, 60, 22); else if (dusk) sun.position.copy(sunDir).multiplyScalar(70).setY(Math.max(9, sunDir.y * 70)); else sun.position.set(-34, 48, 26);
   sun.castShadow = true;
   sun.shadow.mapSize.set(small ? 1024 : 2048, small ? 1024 : 2048);
@@ -120,6 +122,23 @@ async function init() {
     };
   }
   const smoke = particles(small ? 260 : 520, false, puffTex), glow = particles(small ? 300 : 600, true, glowTex);
+
+  // ---------- visible light beams: open cones with a soft additive shader (brightest at the lamp, fading at the edges)
+  const beamMats = {};
+  const beamMat = (c, k) => beamMats[c + k] || (beamMats[c + k] = new THREE.ShaderMaterial({
+    uniforms: { col: { value: new THREE.Color(c) }, k: { value: k } }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false,
+    vertexShader: 'varying vec2 vUv; varying vec3 vN; varying vec3 vV; void main(){ vUv = uv; vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
+    fragmentShader: 'uniform vec3 col; uniform float k; varying vec2 vUv; varying vec3 vN; varying vec3 vV; void main(){ float d = clamp(abs(dot(normalize(vN), normalize(vV))), 0.0, 1.0); float y = clamp(vUv.y, 0.0, 1.0); float a = clamp(d * d * y * y * k, 0.0, 1.0); gl_FragColor = vec4(col * a, a); }',
+  }));
+  const DOWN = new THREE.Vector3(0, -1, 0);
+  function lightBeam(from, to, r1, c, k) {
+    const len = from.distanceTo(to), geo = new THREE.CylinderGeometry(.3, r1, len, 28, 1, true); geo.translate(0, -len / 2, 0);
+    const m = new THREE.Mesh(geo, beamMat(c, k)); m.position.copy(from); m.quaternion.setFromUnitVectors(DOWN, to.clone().sub(from).normalize());
+    m.renderOrder = 4; scene.add(m); return m;
+  }
+  // pools of light on the ground under a lamp (additive, so dark tarmac glows where it is lit)
+  const poolMat = (c, a) => new THREE.MeshBasicMaterial({ map: glowTex, color: c, transparent: true, opacity: a, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+  function pool(x, z, r, c, a, y = .05) { const m = new THREE.Mesh(new THREE.PlaneGeometry(r * 2, r * 2), poolMat(c, a)); m.rotation.x = -Math.PI / 2; m.position.set(x, y, z); m.renderOrder = 1; scene.add(m); return m; }
   updaters.push((t, dt) => { smoke.update(dt); glow.update(dt); });
 
   // ---------- rain: streaks that fall through the floodlights (vertex shader, no CPU work)
@@ -242,6 +261,7 @@ async function init() {
     seats.receiveShadow = true; grp.add(seats);
     scene.add(grp);
     if (side !== .5) ends[side].push({ grp, len });
+    standGroups.push({ grp, len, side });
   }
   // flares and coloured smoke from the scoring side's end
   const flareJobs = [];
@@ -322,6 +342,8 @@ async function init() {
         const hp = new THREE.Vector3(); head.getWorldPosition(hp);
         const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xfff4dc, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: night ? .95 : .6, fog: false }));
         sp.position.copy(hp); sp.scale.setScalar(night ? 16 : 10); scene.add(sp);
+        const aim = new THREE.Vector3(sx * -6, 0, sz * -4);
+        lightBeam(hp, aim, 16, 0xfff4dc, (rain ? .2 : night ? .1 : .05) * (small ? .8 : 1));
         if (tier === 'high') {
           const L = new THREE.SpotLight(0xf3f6ff, night ? 2.4 : 1.1, 0, .5, .75, 0); L.position.copy(hp); L.target.position.set(sx * -6, 0, sz * -4);
           scene.add(L, L.target); floodSpots.push(L);
@@ -381,30 +403,34 @@ async function init() {
   const lum = (hex) => { const c = new THREE.Color(hex); return .2126 * c.r + .7152 * c.g + .0722 * c.b; };
   // shirt faces: stripes front and back, the squad number on the back
   const shirtCache = {};
-  function shirtMats(kit, num) {
-    const face = (n) => {
-      const t = tex(128, 128, (g, w, h) => {
+  function shirtMats(kit, num, name) {
+    const face = (n, nm) => {
+      const t = tex(nm ? 256 : 128, nm ? 256 : 128, (g, w, h) => {
         g.fillStyle = kit.shirt; g.fillRect(0, 0, w, h);
         if (kit.stripe) { g.fillStyle = kit.stripe; for (let i = 1; i < 7; i += 2) g.fillRect(i * w / 7, 0, w / 7, h); }
         if (kit.band) { g.fillStyle = kit.band; g.fillRect(0, h * .34, w, h * .2); }
         if (n) {
           const fg = kit.num || (lum(kit.shirt) > .45 ? '#13243d' : '#ffffff');
           if (kit.stripe) { g.fillStyle = kit.shirt; g.beginPath(); g.roundRect(w * .2, h * .16, w * .6, h * .66, 10); g.fill(); }
-          g.font = '900 70px "Archivo", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = fg; g.fillText(String(n), w / 2, h * .52);
+          g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = fg;
+          if (nm) {
+            const up = nm.toUpperCase(); let fs = 40; g.font = `800 ${fs}px "Archivo", sans-serif`; while (g.measureText(up).width > w * .78 && fs > 20) { fs -= 2; g.font = `800 ${fs}px "Archivo", sans-serif`; }
+            g.fillText(up, w / 2, h * .24); g.font = '900 120px "Archivo", sans-serif'; g.fillText(String(n), w / 2, h * .6);
+          } else { g.font = '900 70px "Archivo", sans-serif'; g.fillText(String(n), w / 2, h * .52); }
         }
       });
       return new THREE.MeshStandardMaterial({ map: t, roughness: .72 });
     };
     const key = kit.shirt + (kit.stripe || '') + (kit.band || '');
     const c = shirtCache[key] || (shirtCache[key] = { side: mc(kit.shirt), front: kit.stripe || kit.band ? face(0) : mc(kit.shirt) });
-    return [c.side, c.side, c.side, c.side, c.front, num ? face(num) : c.front];
+    return [c.side, c.side, c.side, c.side, c.front, num ? face(num, name) : c.front];
   }
   const P = (p) => p.v.position;
   const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
   function player(kit, x, z, team, num) {
     const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
     const add = (geo, c, par, sh) => { const m = new THREE.Mesh(geo, typeof c === 'string' ? mc(c) : c); m.castShadow = sh === 2 || (!!sh && !small); par.add(m); return m; };
-    add(PG.torso, shirtMats(kit, num), body, 2).position.y = 1.14;
+    const torso = add(PG.torso, shirtMats(kit, num), body, 2); torso.position.y = 1.14;
     add(PG.pelvis, kit.shorts, body).position.y = .86;
     const headG = new THREE.Group(); headG.position.y = 1.62; body.add(headG);
     add(PG.head, kit.skin, headG, 1);
@@ -422,7 +448,7 @@ async function init() {
     const pursue = new YUKA.PursuitBehavior(null, .45); pursue.active = false;
     v.steering.add(arrive); v.steering.add(sep); v.steering.add(pursue);
     em.add(v);
-    return { root, body, headG, arms, legs, elbows, knees, v, arrive, pursue, sep, team, yaw: team ? -Math.PI / 2 : Math.PI / 2, ph: rnd() * 6, hy: 0,
+    return { root, body, headG, arms, legs, elbows, knees, v, arrive, pursue, sep, team, torso, kit, num, yaw: team ? -Math.PI / 2 : Math.PI / 2, ph: rnd() * 6, hy: 0,
       down: 0, downT: 0, upAt: 0, stun: 0, kick: -9, throwT: -9, hold: 0, next: 0, dive: 0, diveS: 0, cheer: false, bind: 0,
       broke: 0, passAt: 0, spot: null, force: false, base: 4.3 };
   }
@@ -492,6 +518,37 @@ async function init() {
   // broadcast camera: a cut or a push to another angle, blended over the normal hero camera
   const camOv = { on: false, w: 0, cut: false, pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 36 };
   let replay = null, dispT = 0, dispDt = 0;
+
+  // ---------- camera director: short cuts to first person (player, keeper, referee, kicker) and broadcast angles
+  const director = { cur: null, pending: false, next: 7 };
+  const dirTgt = new THREE.Vector3(), dirTgt2 = new THREE.Vector3();
+  function camCut(spec) {
+    if (director.cur || director.pending || replay || reduce) return false;
+    director.pending = true;
+    doWipe(() => { director.pending = false; if (replay) return; director.cur = spec; spec.look = null; spec.pos = null; showBug(spec.label || ''); spec.start && spec.start(); });
+    return true;
+  }
+  function endCut(hard) {
+    const c = director.cur; if (!c || c.ending) return; c.ending = true;
+    const fin = () => { c.end && c.end(); if (director.cur === c) director.cur = null; camOv.on = false; showBug(''); };
+    if (hard) fin(); else doWipe(fin);
+  }
+  // first person: eye height, a little head bob, the view eased towards what the player is watching
+  function povCut(who, label, dur, now, aim) {
+    return camCut({ label, until: now + dur, fov: [64, 76],
+      end() { if (this.hid) this.hid.root.visible = true; },
+      place(pos, look) {
+        const p = typeof who === 'function' ? who() : who;
+        if (p !== this.hid) { if (this.hid) this.hid.root.visible = true; p.root.visible = false; this.hid = p; }
+        const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw), bob = Math.abs(Math.sin(p.ph)) * .03;
+        dirTgt2.set(P(p).x + fx * .14, 1.36 + bob, P(p).z + fz * .14);
+        if (!this.pos) this.pos = dirTgt2.clone(); else this.pos.lerp(dirTgt2, .3);
+        pos.copy(this.pos);
+        aim(dirTgt, p, fx, fz);
+        if (!this.look) this.look = dirTgt.clone(); else this.look.lerp(dirTgt, .09);
+        look.copy(this.look);
+      } });
+  }
 
   // ======================================================== FOOTBALL
   function football() {
@@ -592,7 +649,19 @@ async function init() {
       const [x, z] = koPos(p); p.v.position.set(x, 0, z); setT(p, x, z); return p;
     }));
     const all = teams.flat();
-    rec.track([...all.flatMap(rigParts), ball]);
+    // the referee: all black, keeps a diagonal a few metres off the ball
+    const ref = player({ shirt: '#15191a', shorts: '#15191a', socks: '#15191a', sleeve: '#15191a', skin: pick(skins), hair: pick(hairs) }, -6, -9, 0, 0);
+    ref.base = 4; ref.v.position.set(-6, 0, -9);
+    rec.track([...all.flatMap(rigParts), ...rigParts(ref), ball]);
+    // the floating cards belong to real players in this match: each one rides above his man
+    const named = [];
+    cards.forEach((c, ci) => {
+      const tm = c.side ?? 0, want = c.p === 'DEF' ? [4, 1, 3, 2] : c.p === 'FWD' ? [9, 10, 8, 5] : c.p === 'GK' ? [0] : [6, 7, 5, 8, 9];
+      const slot = want.find((i) => !named.includes(teams[tm][i])); if (slot == null) return;
+      const p = teams[tm][slot]; named[ci] = p;
+      if (c.n) { p.torso.material = shirtMats(p.kit, p.num, c.n); p.cardName = c.n; }
+    });
+    out.anchor = (ci, v) => { const p = named[ci]; return p ? v.set(p.root.position.x, 1.5, p.root.position.z) : null; };
     let goalInfo = null;
     const spray = (n, sp) => { if (!rain) return; for (let k = 0; k < n; k++) glow.spawn({ x: bp.x, y: .1, z: bp.z, vx: (rnd() - .5) * sp, vy: 1 + rnd() * sp * .6, vz: (rnd() - .5) * sp, g: 9, life: .45, s0: .18, s1: .08, c: '#dfefff', a: .5 }); };
     let now = 0, last = 0, owner = null, poss = 0, lastTeam = 0, passer = null, passT = 0, recv = null, recvT = 0, shot = null;
@@ -611,7 +680,7 @@ async function init() {
       let sp, vy;
       if (lob) { const T = .75 + dd * .022; sp = dd / T * .9; vy = .5 * GRAV * T; } else { sp = .85 * dd + 3.2; vy = .5; }
       bv.set(dx / dd * sp, vy, dz / dd * sp);
-      owner = null; passer = p; passT = now + .3; lastTeam = p.team; p.kick = now; p.force = false; p.spot = null; sfx.kick(Math.min(1, sp / 20), bp.x); spray(6, 2);
+      owner = null; passer = p; passT = now + .3; lastTeam = p.team; p.kick = now; p.force = false; p.spot = null; sfx.kick(Math.min(1, sp / 20), bp); spray(6, 2);
     }
     function pass(p) {
       const me = P(p); let best = null, bs = -1e9;
@@ -632,10 +701,16 @@ async function init() {
       const miss = rnd() < (DBG ? 0 : .17), gz = miss ? (rnd() < .5 ? -1 : 1) * (2.2 + rnd() * 2) : (rnd() - .5) * 3.3, gy = .35 + rnd() * (miss ? 2.6 : 1.8);
       const gx = p.d * (HX + .3), dx = gx - bp.x, dz = gz - bp.z, dd = Math.hypot(dx, dz), sp = 18 + rnd() * 5, T = dd / sp;
       bv.set(dx / dd * sp, (gy - bp.y + .5 * GRAV * T * T) / T, dz / dd * sp);
-      owner = null; passer = p; passT = now + .3; lastTeam = p.team; p.kick = now; recv = null; sfx.kick(1, bp.x); spray(10, 3);
+      owner = null; passer = p; passT = now + .3; lastTeam = p.team; p.kick = now; recv = null; sfx.kick(1, bp); spray(10, 3);
       shot = { team: p.team, t: now, done: false, dove: false };
+      if (!director.cur && !director.pending && !replay) {
+        const k = teams[1 - p.team][0], r = rnd();
+        if (r < .3) povCut(k, 'KEEPER CAM', 2.3, now, (v) => v.set(bp.x, Math.max(.5, bp.y), bp.z));
+        else if (r < .55) { const sx = p.d; camCut({ label: '', until: now + 2.2, fov: [32, 50], place(pos, look) { pos.set(sx * (HX + 9), 2.4, P(p).z * .15 + 1.2); dirTgt.set(bp.x, Math.max(.4, bp.y), bp.z); if (!this.look) this.look = dirTgt.clone(); else this.look.lerp(dirTgt, .2); look.copy(this.look); } }); }
+      }
     }
     function dead() { // ball out of play: throw-in, corner or goal kick
+      if (shot) { sfx.sigh(); shot = null; }
       const sx = Math.sign(bp.x) || 1, sz = Math.sign(bp.z) || 1;
       bv.set(0, 0, 0);
       if (Math.abs(bp.z) > HZ + R) {
@@ -650,6 +725,10 @@ async function init() {
     sims.push((t) => {
       const dt = Math.min(.05, t - last); last = t; now = t;
       if (goalInfo && !goalInfo.played && now > goalInfo.g + 2.3) { goalInfo.played = true; startReplay(goalInfo); }
+      if (goalInfo && !goalInfo.crowd && now > goalInfo.g + .5 && !director.cur && !director.pending) {
+        goalInfo.crowd = true; const sx = goalInfo.s;
+        camCut({ label: '', until: now + 1.6, fov: [40, 56], place(pos, look) { pos.set(sx * (HX - 5), 2.2, 9 + Math.sin(now) * .5); look.set(sx * (HX + 10), 4.6, 2); } });
+      }
       for (const p of all) { chase(p, null); p.cheer = false; p.v.maxSpeed = p.stun > now ? .8 : p.base; }
 
       if (state === 'goal') {
@@ -751,6 +830,7 @@ async function init() {
           if ((px - kx) * (bp.x - kx) <= 0) {
             shot.done = true;
             if (Math.abs(bp.z - P(k).z) < (k.dive > now ? 1.5 : .9) && bp.y < 2.7 && rnd() < (DBG ? 0 : .56)) {
+              sfx.sigh(); sfx.kick(.7, bp);
               if (rnd() < .45 && bp.y < 1.8) { give(k, 1.1); k.force = true; }
               else { bv.set(-bv.x * .3, 3.5, (rnd() - .5) * 9); lastTeam = k.team; passer = k; passT = now + .3; }
             }
@@ -758,7 +838,7 @@ async function init() {
         }
         if (state === 'play' && !owner) {
           if (Math.abs(bp.x) > HX + R && Math.abs(bp.z) < GW && bp.y < BAR) {
-            state = 'goal'; stT = now; scorers = bp.x > 0 ? 0 : 1; roar(6, scorers); flares(scorers); score(scorers, 1); goalInfo = { g: now, s: Math.sign(bp.x), z: bp.z, played: false, hit: false }; scorer = passer && passer.team === scorers && !passer.gk ? passer : teams[scorers][10]; shot = null;
+            endCut(); state = 'goal'; stT = now; scorers = bp.x > 0 ? 0 : 1; roar(6, scorers); flares(scorers); score(scorers, 1); goalInfo = { g: now, s: Math.sign(bp.x), z: bp.z, played: false, hit: false }; scorer = passer && passer.team === scorers && !passer.gk ? passer : teams[scorers][10]; shot = null;
           } else if (Math.abs(bp.x) > HX + R || Math.abs(bp.z) > HZ + R) dead();
           else {
             for (const p of all) {
@@ -771,7 +851,28 @@ async function init() {
         }
         if (state === 'goal' && Math.abs(bp.x) > HX + 1.1) { if (goalInfo && !goalInfo.hit) { goalInfo.hit = true; netHit(Math.sign(bp.x), bp.y, bp.z, Math.min(.75, .2 + Math.abs(bv.x) * .03), now); } bp.x = Math.sign(bp.x) * (HX + 1.1); bv.x = 0; bv.z *= .5; }
       }
+      {
+        const side = bp.z > 0 ? -1 : 1;
+        setT(ref, cl(bp.x - 7 * (poss ? -1 : 1), -HX + 2, HX - 2), cl(bp.z + side * 8, -HZ + 1, HZ - 1));
+        ref.v.maxSpeed = state === 'goal' ? 2 : ref.base;
+        const q = P(ref); q.x = cl(q.x, -HX - 2, HX + 2); q.z = cl(q.z, -HZ - 2, HZ + 2); q.y = 0;
+        pose(ref, dt, bp, now);
+      }
       for (const p of all) pose(p, dt, bp, now);
+      // director: every so often ride along with whoever is attacking, or with the referee
+      if (state === 'play' && now > director.next && !director.cur && !director.pending && !replay) {
+        const o = owner;
+        if (o && !o.gk && !o.spot && o.d * P(o).x > -10) {
+          if (rnd() < .22) povCut(ref, 'REF CAM', 3.6, now, (v) => v.set(bp.x, Math.max(.5, bp.y), bp.z));
+          else {
+            const tag = (o.cardName ? o.cardName.toUpperCase() : SB.names[o.team] + ' #' + o.num) + ' · PLAYER CAM';
+            povCut(o, tag, 3.8, now, (v, p, fx, fz) => (owner === p
+              ? v.set(p.d * HX, 1, cl(P(p).z * .5, -3, 3)).lerp(dirTgt2.set(P(p).x + fx * 10, 1, P(p).z + fz * 10), .5)
+              : v.set(bp.x, Math.max(.5, bp.y), bp.z)));
+          }
+          director.next = now + 11 + rnd() * 8;
+        }
+      }
       syncBall();
       rec.capture(now);
     });
@@ -877,6 +978,8 @@ async function init() {
     let now = 0, last = 0, atk = 0, car = teams[0][9], st = 'run', stT = 0, side = 1, tackler = null, tacklerT = 0, ruckers = [];
     let scored2 = false, pTo = null, pDur = .4, tryZ = 0, kicker = null, kicked = false, kickT = 0, good = true, sPost = .6, aimZ = 0;
     car.v.position.set(2, 0, 2); car.passAt = 1.2;
+    // the card rides on whoever has the ball, like a broadcast player tag
+    out.anchor = (ci, v) => (st === 'run' || st === 'pickup' ? v.set(P(car).x, 1.5, P(car).z) : v.set(bp.x, 1.5, bp.z));
     const ruck = new THREE.Vector3(), pf = new THREE.Vector3(), tryBall = new THREE.Vector3(), teeP = new THREE.Vector3(), kTo = new THREE.Vector3(), hv = new THREE.Vector3();
     const hands = (p) => hv.set(P(p).x + Math.sin(p.yaw) * .28, .78, P(p).z + Math.cos(p.yaw) * .28);
     const nearestN = (list, n, x, z) => list.filter((p) => !p.downT).sort((a, b) => ((P(a).x - x) ** 2 + (P(a).z - z) ** 2) - ((P(b).x - x) ** 2 + (P(b).z - z) ** 2)).slice(0, n);
@@ -916,7 +1019,7 @@ async function init() {
         car.v.maxSpeed = car.broke > now ? 5.5 : car.base + .2;
         if (tackler) { busy.add(tackler); chase(tackler, car); tackler.v.maxSpeed = 5; }
         attack(cp.x, cp.z); defend(cp.x, cp.z, 3.2);
-        if (d * cp.x > HX + .9) { st = 'try'; stT = now; roar(5, atk); flares(atk, 4); sfx.whistle(2); score(atk, 5); car.downT = 1; car.upAt = now + 1.8; tryZ = cp.z; tryBall.set(cp.x + d * .9, BR, cp.z); }
+        if (d * cp.x > HX + .9) { endCut(); st = 'try'; stT = now; roar(5, atk); flares(atk, 4); sfx.whistle(2); score(atk, 5); car.downT = 1; car.upAt = now + 1.8; tryZ = cp.z; tryBall.set(cp.x + d * .9, BR, cp.z); }
         else if (tackler && car.broke < now && flat(P(tackler), cp) < 1) {
           if (rnd() < .58) { st = 'tackle'; stT = now; car.downT = 1; tackler.downT = 1; ruck.set(cp.x, 0, cp.z); }
           else { car.broke = now + 1.3; tackler.downT = 1; tackler.upAt = now + 1; tackler.stun = now + 1.4; tackler = null; }
@@ -964,17 +1067,21 @@ async function init() {
           p.v.maxSpeed = 3.5;
         }
         for (const p of D) { busy.add(p); setT(p, d * (HX + 1.6 + (p.i % 2) * .9), (p.i - 7) * .85); p.v.maxSpeed = 2.2; }
-        if (k > 2.8) { st = 'conv'; stT = now; teeP.set(d * (HX - 11), 0, clZ(tryZ * .5, 7)); kicker = A[9]; kicked = false; tee.position.set(teeP.x, .075, teeP.z); tee.visible = true; }
+        if (k > 2.8) { st = 'conv'; stT = now; teeP.set(d * (HX - 11), 0, clZ(tryZ * .5, 7)); kicker = A[9]; kicker.cam = false; kicked = false; tee.position.set(teeP.x, .075, teeP.z); tee.visible = true; }
       } else if (st === 'conv') {
         const k = now - stT;
         for (const p of all) busy.add(p);
         A.forEach((p) => { if (p !== kicker) { setT(p, teeP.x - d * (5 + (p.i % 4) * 1.4), clZ(teeP.z + ((p.i % 7) - 3) * 2.4)); p.v.maxSpeed = 2.6; } });
         D.forEach((p) => { setT(p, d * (HX + 1.6 + (p.i % 2) * .9), (p.i - 7) * .85); p.v.maxSpeed = 2.6; });
+        if (k > 2.4 && !kicker.cam && !director.cur && !director.pending) {
+          kicker.cam = true; const dd = d;
+          povCut(kicker, 'KICKER CAM', 4.8, now, (v) => (kicked ? v.set(bp.x, bp.y, bp.z) : v.set(dd * HX, 2.6, 0)));
+        }
         if (!kicked) {
           if (k < 3.2) setT(kicker, teeP.x - d * 2.6, teeP.z + .8);
           else { setT(kicker, teeP.x - d * .3, teeP.z + .1); kicker.v.maxSpeed = 3; }
           if ((k > 3.2 && flat(P(kicker), teeP) < .6) || k > 9) {
-            kicked = true; kickT = now; kicker.kick = now; good = rnd() < .78; scored2 = false;
+            kicked = true; kickT = now; kicker.kick = now; sfx.kick(1, bp); good = rnd() < .78; scored2 = false;
             const zPost = good ? (rnd() - .5) * 3.4 : (rnd() < .5 ? -1 : 1) * (3.3 + rnd() * 1.8);
             sPost = (HX - teeP.x * d) / (HX + 6 - teeP.x * d); aimZ = teeP.z + (zPost - teeP.z) / sPost;
           }
@@ -1027,6 +1134,10 @@ async function init() {
         bp.set(kTo.x * s, BR + 22 * s * (1 - s), kTo.z * s); ball.rotation.set(0, 0, -s * 12);
       }
       for (const p of all) pose(p, dt, bp, now);
+      if (st === 'run' && now > director.next && !director.cur && !director.pending && !replay) {
+        povCut(() => (st === 'pass' ? pTo : car), 'BALL CARRIER CAM', 4, now, (v, p, fx, fz) => v.set(P(p).x + p.d * 12, 1, P(p).z * .7).lerp(dirTgt2.set(P(p).x + fx * 10, 1, P(p).z + fz * 10), .35));
+        director.next = now + 13 + rnd() * 8;
+      }
       syncBall();
     });
     return out;
@@ -1034,7 +1145,7 @@ async function init() {
 
   // ======================================================== F1
   function f1() {
-    ground(0x3c9a45, 220, 170);
+    ground(night ? 0x2c7a36 : 0x3c9a45, 420, 420);
     const pts = [[-36, -15], [-10, -15.5], [18, -15], [35, -11], [44, 0], [38, 12], [22, 15.5], [9, 8], [-4, 13], [-22, 18], [-38, 12], [-46, -1]].map(([x, z]) => new THREE.Vector3(x, 0, z));
     const curve = new THREE.CatmullRomCurve3(pts, true, 'centripetal');
     const N = 600, LEN = curve.getLength(), HALF = 3.6;
@@ -1089,12 +1200,52 @@ async function init() {
     // grandstand behind the main straight, with a barrier of LED boards
     fanKits = [['#ff5a1f', '#0fa356', '#2f8fe0'], ['#15201a', '#c8f53c', '#ffffff']];
     stand(62, (g) => { g.position.set(-8, 0, -24.5); g.rotation.y = Math.PI; }, .5);
-    // night race: light towers round the circuit
-    if (lightsOn) for (let i = 0; i < N; i += 50) {
-      const p = P[i].clone().addScaledVector(NRM[i], i % 100 ? HALF + 4 : -HALF - 4);
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(.15, .25, 9, 6), steel); pole.position.copy(p).setY(4.5); scene.add(pole);
-      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xfff1d6, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false }));
-      sp.position.copy(p).setY(9.2); sp.scale.setScalar(3); scene.add(sp);
+    // night race: light towers all the way round, each throwing a pool of light on the track and a soft beam
+    if (lightsOn) {
+      const lampMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff1d6, emissiveIntensity: 8 });
+      const lampGeo = new THREE.BoxGeometry(1.6, .35, .7), poleGeo = new THREE.CylinderGeometry(.12, .22, 9, 6);
+      const step = small ? 40 : 25;
+      for (let i = 0; i < N; i += step) {
+        const out = (i / step) % 2 ? 1 : -1, p = P[i].clone().addScaledVector(NRM[i], out * (HALF + 3.2));
+        const pole = new THREE.Mesh(poleGeo, steel); pole.position.copy(p).setY(4.5); pole.castShadow = true; scene.add(pole);
+        const lamp = new THREE.Mesh(lampGeo, lampMat); lamp.position.copy(p).setY(9.1); lamp.lookAt(P[i].x, 9.1, P[i].z); lamp.rotateY(Math.PI / 2); scene.add(lamp);
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xfff1d6, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false }));
+        sp.position.copy(p).setY(9.2); sp.scale.setScalar(2.8); scene.add(sp);
+        const hit = P[i].clone().addScaledVector(NRM[i], out * -.8);
+        pool(hit.x, hit.z, 9.5, 0xffe8c4, night ? .42 : .2, .045);
+        if (!small) lightBeam(new THREE.Vector3(p.x, 9, p.z), hit, 6.5, 0xfff0d8, rain ? .2 : .085);
+      }
+    }
+    // pit building along the inside of the main straight, garages lit at night
+    {
+      const L = 34, pitTex = tex(1024, 128, (g, w, h) => {
+        g.fillStyle = '#e9eee9'; g.fillRect(0, 0, w, h);
+        for (let k = 0; k < 16; k++) { const x = 10 + k * 63; g.fillStyle = lightsOn ? '#fff2cf' : '#4a5550'; g.fillRect(x, 46, 50, 70); g.fillStyle = lightsOn ? '#ffd27a' : '#2f3834'; g.fillRect(x, 104, 50, 12); }
+        g.fillStyle = '#0fa356'; g.fillRect(0, 0, w, 26); g.fillStyle = '#ffffff'; g.font = '900 20px "Archivo", sans-serif'; g.fillText('FANTASY FORM GUIDE  ·  PIT LANE', 16, 20);
+      });
+      pitTex.repeat.set(1, 1);
+      const face = new THREE.MeshStandardMaterial({ map: pitTex, emissiveMap: pitTex, emissive: lightsOn ? 0xffffff : 0x000000, emissiveIntensity: lightsOn ? 1.1 : 0, roughness: .7 });
+      const pit = new THREE.Mesh(new THREE.BoxGeometry(L, 3.4, 4), [concrete, concrete, roofMat, concrete, face, concrete]);
+      const a = P[(su + 24) % N], b = P[(su + N - 24) % N], mid = a.clone().add(b).multiplyScalar(.5), inward = NRM[su].clone();
+      const toCentre = new THREE.Vector3(0, 0, 0).sub(P[su]); if (inward.dot(toCentre) < 0) inward.negate();
+      pit.position.copy(mid).addScaledVector(inward, HALF + 6.5).setY(1.7);
+      pit.lookAt(P[su].x, 1.7, P[su].z); pit.castShadow = pit.receiveShadow = true; scene.add(pit);
+      if (lightsOn) { const c = pit.position.clone().addScaledVector(inward, -4); pool(c.x, c.z, 12, 0xfff0d0, .22, .04); }
+    }
+    // city skyline behind the grandstand: lit windows after dark
+    {
+      const winTex = tex(128, 256, (g, w, h) => {
+        g.fillStyle = '#5d6a73'; g.fillRect(0, 0, w, h);
+        for (let y = 8; y < h - 8; y += 14) for (let x = 8; x < w - 8; x += 14) { const on = rnd() < (lightsOn ? .55 : .0); g.fillStyle = on ? (rnd() < .7 ? '#ffd99a' : '#cfe6ff') : 'rgba(30,40,48,.55)'; g.fillRect(x, y, 8, 9); }
+      });
+      winTex.wrapS = winTex.wrapT = THREE.RepeatWrapping;
+      for (let k = 0; k < (small ? 0 : 34); k++) {
+        const w = 5 + rnd() * 9, h = small ? 6 + rnd() * rnd() * 14 : 10 + rnd() * rnd() * 40, d = 5 + rnd() * 6, x = -120 + k * (240 / (small ? 18 : 34)) + (rnd() - .5) * 4, z = (small ? -130 : -92) - rnd() * 34;
+        const t = winTex.clone(); t.needsUpdate = true; t.repeat.set(w / 9, h / 18); t.offset.set(rnd(), rnd());
+        const m = new THREE.MeshStandardMaterial({ map: t, emissiveMap: t, emissive: lightsOn ? 0xffffff : 0x000000, emissiveIntensity: lightsOn ? 1.6 : 0, roughness: .6, color: lightsOn ? 0x667080 : 0xb8c4cc });
+        const bd = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); bd.position.set(x, h / 2, z); scene.add(bd);
+        if (lightsOn && rnd() < .3) { const r = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff3b2a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false })); r.position.set(x, h + .6, z); r.scale.setScalar(2.2); scene.add(r); }
+      }
     }
     board(52, -9, -21.2, 0);
     // trees around the circuit
@@ -1120,7 +1271,7 @@ async function init() {
     const liveries = [[0xff5a1f, 0x0b1a12], [0x0fa356, 0xc8f53c], [0x2f8fe0, 0xffffff], [0x15201a, 0xff5a1f]];
     const tyre = new THREE.MeshStandardMaterial({ color: 0x151515, roughness: .8 });
     const cars = liveries.map(([body, accent], k) => {
-      const g = new THREE.Group(), bm = new THREE.MeshStandardMaterial({ color: body, roughness: .35, metalness: .2 }), am = new THREE.MeshStandardMaterial({ color: accent, roughness: .4 });
+      const g = new THREE.Group(), bm = new THREE.MeshStandardMaterial({ color: body, roughness: .35, metalness: .2, emissive: lightsOn ? body : 0, emissiveIntensity: lightsOn ? .22 : 0 }), am = new THREE.MeshStandardMaterial({ color: accent, roughness: .4 });
       const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
       add(new THREE.BoxGeometry(1.5, .08, 4.6), dark, 0, .12, 0);
       add(new THREE.BoxGeometry(.62, .42, 2.1), bm, 0, .38, .2);
@@ -1174,7 +1325,8 @@ async function init() {
       }
     });
     return {
-      cars: cars.map((c) => c.g),
+      cars: cars.map((c) => c.g), cardScale: .72, anchorRate: 16,
+      anchor: (ci, v) => v.copy(cars[ci % cars.length].g.position).setY(.7),
       cards: { wide: [[20, 1]], narrow: [[1, 15]] },
       cam: { wide: [[-8, 26, 50], [10, 1, -3]], narrow: [[0, 34, 52], [0, 4, -10]] },
     };
@@ -1197,6 +1349,7 @@ async function init() {
   const cardGeo = new THREE.ExtrudeGeometry(shape, { depth: .12, bevelEnabled: true, bevelThickness: .05, bevelSize: .05, bevelSegments: 3, curveSegments: 10 });
   cardGeo.translate(0, 0, -.06);
   const fit = (g, txt, max, size, weight = '900') => { let fs = size; g.font = `${weight} ${fs}px "Archivo", sans-serif`; while (g.measureText(txt).width > max && fs > 40) { fs -= 6; g.font = `${weight} ${fs}px "Archivo", sans-serif`; } };
+  const leadGeo = new THREE.CylinderGeometry(.035, .035, 1, 6); leadGeo.translate(0, .5, 0);
   const cardObjs = cards.map((c, i) => {
     const face = tex(840, 1060, (g, w, h) => {
       g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h);
@@ -1213,7 +1366,7 @@ async function init() {
         g.fillStyle = '#66786d'; g.font = '800 40px "Archivo", sans-serif'; g.fillText('FANTASYFORMGUIDE.COM', 60, 930);
       } else {
         g.fillStyle = '#ffffff'; g.font = '900 92px "Archivo", sans-serif'; g.fillText('0' + (i + 1), 56, 140);
-        g.font = '800 40px "Archivo", sans-serif'; g.textAlign = 'right'; g.fillText('CAPTAIN PICK', w - 56, 128); g.textAlign = 'left';
+        g.font = '800 40px "Archivo", sans-serif'; g.textAlign = 'right'; g.fillText(c.l || 'CAPTAIN PICK', w - 56, 128); g.textAlign = 'left';
         g.fillStyle = '#0b1a12'; const nm = c.n.toUpperCase(); fit(g, nm, w - 112, 150); g.fillText(nm, 56, 420);
         g.fillStyle = '#66786d'; g.font = '700 46px "Archivo", sans-serif'; g.fillText(`${c.t} · ${c.p} · ${c.f}`.toUpperCase(), 56, 495);
         g.fillStyle = '#0fa356'; g.font = 'italic 900 300px "Archivo", sans-serif'; g.fillText(c.v.toFixed(1), 44, 850);
@@ -1223,12 +1376,14 @@ async function init() {
     });
     face.repeat.set(1 / CW, 1 / CH); face.offset.set(.5, .5);
     const grp = new THREE.Group();
-    const body = new THREE.Mesh(cardGeo, [new THREE.MeshStandardMaterial({ map: face, roughness: .35 }), new THREE.MeshStandardMaterial({ color: 0xf1f5f0, roughness: .3 })]);
+    const mats = [new THREE.MeshStandardMaterial({ map: face, roughness: .35, transparent: true }), new THREE.MeshStandardMaterial({ color: 0xf1f5f0, roughness: .3, transparent: true })];
+    const body = new THREE.Mesh(cardGeo, mats);
     body.castShadow = true; grp.add(body);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(1.6, 2.1, 64), new THREE.MeshBasicMaterial({ color: 0xc8f53c, transparent: true, opacity: .75, side: THREE.DoubleSide }));
+    const ring = new THREE.Mesh(new THREE.RingGeometry(1.6, 2.1, 64), new THREE.MeshBasicMaterial({ color: 0xc8f53c, transparent: true, opacity: .75, side: THREE.DoubleSide, depthWrite: false }));
     ring.rotation.x = -Math.PI / 2; scene.add(ring);
+    const lead = new THREE.Mesh(leadGeo, new THREE.MeshBasicMaterial({ color: 0xc8f53c, transparent: true, depthWrite: false })); lead.renderOrder = 5; scene.add(lead);
     scene.add(grp);
-    return { grp, ring, i };
+    return { grp, ring, lead, mats, i, cur: null, a: 1 };
   });
 
   // ---------- phone lights twinkling in the crowd once the floodlights are on
@@ -1277,6 +1432,7 @@ async function init() {
 
   // ---------- layout + camera
   const base = new THREE.Vector3(), look = new THREE.Vector3();
+  const aTgt = new THREE.Vector3(), aFrom = new THREE.Vector3(), aTo = new THREE.Vector3(), aProj = new THREE.Vector3(), UPV = new THREE.Vector3(0, 1, 0);
   let wideNow = true, pan = 0, lastF = 0, baseFov = 36, W = 1, H = 1;
   function layout() {
     const r = canvas.getBoundingClientRect(); W = r.width; H = r.height;
@@ -1311,6 +1467,11 @@ async function init() {
     } else {
       simT += fdt; sims.forEach((u) => u(simT)); dispT = simT; dispDt = fdt;
     }
+    if (director.cur) {
+      const c = director.cur;
+      if (replay || simT > c.until) endCut(!!replay);
+      else if (!c.ending) { c.place(camOv.pos, camOv.look); camOv.on = true; camOv.cut = true; camOv.fov = wideNow ? c.fov[0] : c.fov[1]; }
+    }
     matchClock(simT);
 
     if (cfg.follow && wideNow) { const f = cfg.follow, want = Math.max(f.min, Math.min(f.max, (cfg.ballX() - f.at) * f.k)); pan += (want - pan) * Math.min(1, fdt * .9); }
@@ -1326,11 +1487,29 @@ async function init() {
     camera.lookAt(lookNow);
     const showCards = camOv.w < .5;
     cardObjs.forEach((o) => {
-      o.grp.visible = o.ring.visible = showCards;
-      o.grp.position.set(o.x + pan, 5.4 + Math.sin(t * 1.1 + o.i * 1.7) * .35, o.z); o.ring.position.set(o.x + pan, .03, o.z);
+      const bob = Math.sin(t * 1.1 + o.i * 1.7);
+      if (cfg.anchor && cfg.anchor(o.i, aTgt)) {
+        // tag mode: the card hangs above its player (or car) on a thin line, the ring sits at his feet
+        const sc = (cfg.cardScale || .68) * (wideNow ? 1 : 1.25), rate = cfg.anchorRate || 5;
+        if (!o.cur) o.cur = aTgt.clone(); else o.cur.lerp(aTgt, Math.min(1, fdt * rate));
+        o.grp.scale.setScalar(sc);
+        const lift = 1.6 + CH * sc / 2 + o.i * .5 + bob * .1;
+        o.grp.position.set(o.cur.x, aTgt.y + lift, o.cur.z);
+        o.ring.position.set(aTgt.x, .04, aTgt.z); o.ring.scale.setScalar(.42 + Math.sin(t * 3 + o.i) * .03);
+        aFrom.set(aTgt.x, aTgt.y + .35, aTgt.z); aTo.set(o.grp.position.x, o.grp.position.y - CH * sc / 2 + .05, o.grp.position.z);
+        const L = aFrom.distanceTo(aTo); o.lead.position.copy(aFrom); o.lead.scale.set(1, L, 1); o.lead.quaternion.setFromUnitVectors(UPV, aTo.sub(aFrom).normalize());
+      } else {
+        o.grp.position.set(o.x + pan, 5.4 + bob * .35, o.z); o.ring.position.set(o.x + pan, .03, o.z);
+        const s = 1 + Math.sin(t * 2 + o.i) * .06; o.ring.scale.set(s, s, s); o.lead.visible = false;
+      }
       o.grp.lookAt(camera.position.x, o.grp.position.y, camera.position.z);
       o.grp.rotateY(Math.sin(t * .6 + o.i) * .12);
-      const s = 1 + Math.sin(t * 2 + o.i) * .06; o.ring.scale.set(s, s, s); o.ring.material.opacity = .5 + Math.sin(t * 2 + o.i) * .25;
+      // fade a card out while it passes behind the headline text on wide screens
+      aProj.copy(o.grp.position).project(camera);
+      const want = !showCards ? 0 : wideNow ? Math.max(0, Math.min(1, ((aProj.x + 1) / 2 - .47) / .07)) : 1;
+      o.a += (want - o.a) * Math.min(1, fdt * 8);
+      const vis = o.a > .02; o.grp.visible = o.ring.visible = vis; if (cfg.anchor) o.lead.visible = vis;
+      o.mats[0].opacity = o.mats[1].opacity = o.a; o.lead.material.opacity = o.a * .9; o.ring.material.opacity = o.a * (.5 + Math.sin(t * 2 + o.i) * .25);
     });
     updaters.forEach((u) => u(t, fdt));
     if (composer) composer.render(fdt); else renderer.render(scene, camera);
@@ -1352,79 +1531,63 @@ async function init() {
   canvas.classList.add('live');
   setupSound();
 
-  // ---------- sound (off until the visitor turns it on): crowd bed, roars, whistle, ball strikes, engines
+  // ---------- sound (off until the visitor turns it on): real CC0 recordings (static/audio/CREDITS.txt),
+  // played through three.js positional audio so the crowd surrounds a first-person camera and cars pass by
   function setupSound() {
     const btn = document.createElement('button'); btn.className = 'snd'; btn.type = 'button';
     btn.setAttribute('aria-label', 'Turn stadium sound on'); btn.setAttribute('aria-pressed', 'false');
     btn.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path class="w" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="x" d="M16 9l5 6M21 9l-5 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Sound</span>';
     canvas.parentElement.appendChild(btn);
-    let ac = null, master = null, bed = null, bedHi = null, eng = [], NB = null;
-    const noiseBuf = () => {
-      const len = ac.sampleRate * 3, b = ac.createBuffer(1, len, ac.sampleRate), d = b.getChannelData(0);
-      let b0 = 0, b1 = 0, b2 = 0; for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1; b0 = .997 * b0 + w * .03; b1 = .985 * b1 + w * .06; b2 = .95 * b2 + w * .12; d[i] = (b0 + b1 + b2 + w * .05) * .9; }
-      return b;
-    };
-    function start() {
-      ac = new (window.AudioContext || window.webkitAudioContext)();
-      master = ac.createGain(); master.gain.value = 0; master.connect(ac.destination);
-      const nb = NB = noiseBuf();
-      const src = (rate) => { const s = ac.createBufferSource(); s.buffer = nb; s.loop = true; s.playbackRate.value = rate; s.start(); return s; };
+    let listener = null, ready = null, B = {}, on = false;
+    const names = SCENE === 'f1' ? ['f1_loop', 'f1_pass', 'f1_start'] : ['crowd_bed', 'goal_roar', 'sigh', 'whistle', 'kick'];
+    const loopIt = (a, buf, off = 0) => { a.setBuffer(buf); a.setLoop(true); a.setLoopStart(.06); a.setLoopEnd(buf.duration - .06); a.offset = off; a.play(); return a; };
+    async function start() {
+      listener = new THREE.AudioListener(); camera.add(listener); listener.setMasterVolume(0);
+      const loader = new THREE.AudioLoader();
+      const got = await Promise.all(names.map((n) => loader.loadAsync('/static/audio/' + n + '.mp3?v=1')));
+      names.forEach((n, k) => { B[n] = got[k]; });
       if (SCENE !== 'f1') {
-        // crowd murmur: two bands of filtered noise breathing slowly
-        bed = ac.createGain(); bed.gain.value = .5; bed.connect(master);
-        const f1n = ac.createBiquadFilter(); f1n.type = 'bandpass'; f1n.frequency.value = 520; f1n.Q.value = .6; src(1).connect(f1n); f1n.connect(bed);
-        bedHi = ac.createGain(); bedHi.gain.value = .12; bedHi.connect(master);
-        const f2n = ac.createBiquadFilter(); f2n.type = 'bandpass'; f2n.frequency.value = 1500; f2n.Q.value = 1.1; src(.93).connect(f2n); f2n.connect(bedHi);
-        const lfo = ac.createOscillator(), lg = ac.createGain(); lfo.frequency.value = .11; lg.gain.value = .12; lfo.connect(lg); lg.connect(bed.gain); lfo.start();
+        // a quiet bed everywhere, plus a source in every stand so the noise comes from the terraces
+        const bed = new THREE.Audio(listener); loopIt(bed, B.crowd_bed); bed.setVolume(.35);
+        standGroups.forEach((s, k) => {
+          const a = new THREE.PositionalAudio(listener); a.setRefDistance(14); a.setRolloffFactor(.9); a.setDistanceModel('inverse');
+          a.position.set(0, 4, 5); s.grp.add(a); loopIt(a, B.crowd_bed, (k * 5.3) % B.crowd_bed.duration); a.setVolume(.8); s.snd = a;
+        });
       } else {
-        // engines: one detuned saw pair per car, louder as it passes the camera
-        bed = ac.createGain(); bed.gain.value = .12; bed.connect(master);
-        const lp = ac.createBiquadFilter(); lp.type = 'bandpass'; lp.frequency.value = 900; lp.Q.value = .5; src(1).connect(lp); lp.connect(bed);
-        for (let k = 0; k < 4; k++) {
-          const g = ac.createGain(); g.gain.value = 0; const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 2200; f.connect(g); g.connect(master);
-          const o1 = ac.createOscillator(), o2 = ac.createOscillator(); o1.type = o2.type = 'sawtooth'; o1.frequency.value = 300; o2.frequency.value = 304; o1.connect(f); o2.connect(f); o1.start(); o2.start();
-          eng.push({ g, o1, o2, last: 1e9 });
-        }
-        const carObjs = cfg.cars || [];
-        updaters.push(() => {
-          if (!ac) return;
-          carObjs.slice(0, 4).forEach((c, k) => {
-            const e = eng[k], d = c.position.distanceTo(camera.position), dv = d - e.last; e.last = d;
-            const pitch = 310 + k * 22 - Math.max(-30, Math.min(30, dv * 90));
-            e.o1.frequency.setTargetAtTime(pitch, ac.currentTime, .05); e.o2.frequency.setTargetAtTime(pitch * 1.013, ac.currentTime, .05);
-            e.g.gain.setTargetAtTime(Math.min(.09, 2.2 / (d * d * .04 + 4)), ac.currentTime, .08);
-          });
+        // every car carries its own engine; the start-line straight gets an occasional full-field pass
+        (cfg.cars || []).forEach((g, k) => {
+          const a = new THREE.PositionalAudio(listener); a.setRefDistance(5); a.setRolloffFactor(1.3); a.setDistanceModel('inverse');
+          g.add(a); loopIt(a, B.f1_loop, k * 2.7); a.setVolume(.55); a.setPlaybackRate(.94 + k * .04);
         });
       }
-      master.gain.setTargetAtTime(.55, ac.currentTime, .4);
+      listener.gain.gain.setTargetAtTime(.9, listener.context.currentTime, .4);
     }
-    const env = (node, peak, a, d) => { const t0 = ac.currentTime; node.gain.cancelScheduledValues(t0); node.gain.setValueAtTime(node.gain.value, t0); node.gain.linearRampToValueAtTime(peak, t0 + a); node.gain.setTargetAtTime(0, t0 + a, d); };
-    sfx.roar = (s) => {
-      if (!ac || SCENE === 'f1') return;
-      const g = ac.createGain(); g.gain.value = 0; g.connect(master);
-      const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = .5; f.frequency.setValueAtTime(500, ac.currentTime); f.frequency.linearRampToValueAtTime(1100, ac.currentTime + .6); f.connect(g);
-      const b = ac.createBufferSource(); b.buffer = NB; b.loop = true; b.playbackRate.value = .9 + Math.random() * .2; b.connect(f); b.start(); b.stop(ac.currentTime + s + 3);
-      env(g, Math.min(1.6, .5 + s * .2), .5, s * .35);
+    const play = (buf, vol = 1, rate = 1, at = null, ref = 12) => {
+      if (!on || !buf) return;
+      const a = at ? new THREE.PositionalAudio(listener) : new THREE.Audio(listener);
+      if (at) { a.setRefDistance(ref); a.position.copy(at); scene.add(a); }
+      a.setBuffer(buf); a.setVolume(vol); a.setPlaybackRate(rate); a.play();
+      a.source.onended = () => { if (at) scene.remove(a); a.disconnect(); };
     };
-    sfx.whistle = (n = 1) => {
-      if (!ac || SCENE === 'f1') return;
-      for (let k = 0; k < n; k++) {
-        const t0 = ac.currentTime + k * .42, o = ac.createOscillator(), g = ac.createGain(), trem = ac.createOscillator(), tg = ac.createGain();
-        o.frequency.value = 2750; trem.frequency.value = 32; tg.gain.value = 140; trem.connect(tg); tg.connect(o.frequency);
-        g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(.07, t0 + .03); g.gain.setValueAtTime(.07, t0 + .3); g.gain.linearRampToValueAtTime(0, t0 + .36);
-        o.connect(g); g.connect(master); o.start(t0); trem.start(t0); o.stop(t0 + .4); trem.stop(t0 + .4);
-      }
+    const kp = new THREE.Vector3();
+    sfx.roar = (s, side = .5) => {
+      if (!on) return;
+      play(B.goal_roar, Math.min(1, .45 + s * .1), .96 + Math.random() * .08);
+      const st = standGroups.find((g) => g.side === side); if (st) { st.grp.getWorldPosition(kp); play(B.goal_roar, .9, 1, kp.setY(5), 20); }
     };
-    sfx.kick = (p = .5) => {
-      if (!ac) return;
-      const t0 = ac.currentTime, o = ac.createOscillator(), g = ac.createGain(); o.frequency.setValueAtTime(150, t0); o.frequency.exponentialRampToValueAtTime(55, t0 + .09);
-      g.gain.setValueAtTime(.18 * p + .04, t0); g.gain.exponentialRampToValueAtTime(.001, t0 + .12); o.connect(g); g.connect(master); o.start(t0); o.stop(t0 + .13);
-    };
-    btn.addEventListener('click', () => {
-      const on = btn.getAttribute('aria-pressed') !== 'true';
+    sfx.sigh = () => play(B.sigh, .7, .95 + Math.random() * .1);
+    sfx.whistle = (n = 1) => { for (let k = 0; k < n; k++) setTimeout(() => play(B.whistle, .55, k === n - 1 ? 1 : 1.04), k * 420); };
+    sfx.kick = (p = .5, at) => play(B.kick, .25 + p * .6, .9 + Math.random() * .2, at && at.isVector3 ? kp.copy(at) : null, 8);
+    btn.addEventListener('click', async () => {
+      on = btn.getAttribute('aria-pressed') !== 'true';
       btn.setAttribute('aria-pressed', String(on)); btn.setAttribute('aria-label', on ? 'Turn stadium sound off' : 'Turn stadium sound on');
-      if (on) { if (!ac) start(); else { ac.resume(); master.gain.setTargetAtTime(.55, ac.currentTime, .3); } }
-      else if (ac) master.gain.setTargetAtTime(0, ac.currentTime, .15);
+      btn.classList.toggle('loading', on && !ready);
+      if (on) {
+        if (!ready) ready = start().catch((e) => { console.warn('sound', e); });
+        await ready; btn.classList.remove('loading');
+        if (listener) { listener.context.resume(); listener.gain.gain.setTargetAtTime(.9, listener.context.currentTime, .3); }
+        window.dispatchEvent(new CustomEvent('ffg:sound', { detail: true }));
+      } else if (listener) { listener.gain.gain.setTargetAtTime(0, listener.context.currentTime, .15); window.dispatchEvent(new CustomEvent('ffg:sound', { detail: false })); }
     });
   }
 }

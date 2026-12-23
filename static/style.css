@@ -575,3 +575,5 @@ html.clip #vis { left: 0; transform: none; width: 100vw; height: 100vh; opacity:
 .clipov p { margin: 7vh 0 0; font: 800 semi-expanded 3.4vw var(--disp); letter-spacing: .14em; text-transform: uppercase; color: var(--green-d); }
 .clipov h2 { margin: 1vh 6vw 0; font: 900 semi-expanded 8.6vw/.95 var(--disp); text-transform: uppercase; letter-spacing: -.02em; color: var(--ink); }
 .clipov span { position: absolute; left: 50%; bottom: 6vh; transform: translateX(-50%); background: var(--ink); color: var(--lime); border-radius: 999px; padding: 1.6vh 5vw; font: 800 3.6vw var(--disp); white-space: nowrap; }
+.snd.loading span { animation: sndload .9s ease-in-out infinite alternate; }
+@keyframes sndload { from { opacity: 1; } to { opacity: .35; } }

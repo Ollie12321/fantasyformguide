@@ -695,8 +695,19 @@ def build(cache=False):
     # headline fixture: league position plus the pull of the biggest clubs
     big = {"ARS": 7, "MCI": 7, "LIV": 7, "MUN": 6, "CHE": 6, "TOT": 5, "NEW": 4}
     quality = {tid: (21 - (t.get("position") or 10)) + big.get(t["short_name"], 0) for tid, t in teams.items()}
-    match = match_card([m for m in fixtures if m.get("event") == gw], teams, quality)
-    stage_data = json.dumps([{"n": p["name"], "t": p["team"], "p": p["pos"], "v": round(p["proj"], 1), "f": p["fx"]} for p in pool[:3]])
+    gw_fx = [m for m in fixtures if m.get("event") == gw]
+    # the hero match is the top captain's game, so the floating cards can sit on real players in it
+    cap_fx = [m for m in gw_fx if pool and pool[0]["tid"] in (m["team_h"], m["team_a"])]
+    match = match_card(cap_fx[:1] or gw_fx, teams, quality)
+    hero_cards = []
+    if match and cap_fx:
+        side_of = {cap_fx[0]["team_h"]: 0, cap_fx[0]["team_a"]: 1}
+        for p in [q for q in pool if q["tid"] in side_of][:3]:
+            hero_cards.append({"n": p["name"], "t": p["team"], "p": p["pos"], "v": round(p["proj"], 1), "f": p["fx"], "side": side_of[p["tid"]],
+                               "l": "CAPTAIN PICK" if p is pool[0] else "ONE TO WATCH"})
+    if not hero_cards:
+        hero_cards = [{"n": p["name"], "t": p["team"], "p": p["pos"], "v": round(p["proj"], 1), "f": p["fx"], "l": "CAPTAIN PICK"} for p in pool[:3]]
+    stage_data = json.dumps(hero_cards)
     body = f"""
 <section class="hero" data-scene="football">
   <canvas id="stage" data-scene="football" data-cards='{esc(stage_data)}' data-match='{esc(json.dumps(match))}' aria-hidden="true"></canvas><div class="poster" aria-hidden="true"></div>

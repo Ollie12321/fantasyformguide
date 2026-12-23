@@ -1,0 +1,9 @@
+All sounds are CC0 (public domain) recordings from freesound.org, trimmed and levelled for this site.
+crowd_bed.mp3  - "Norwegian football match / soccer game ambience" by Vogyik, freesound.org/s/868982
+goal_roar.mp3  - "Crazy Soccer Crowd Cheering" by Kinoton, freesound.org/s/348978
+sigh.mp3       - "Crowd Sigh In Disappointment" by ShangusBurger, freesound.org/s/763880
+whistle.mp3    - "Referee whistle blow, gymnasium" by SpliceSound, freesound.org/s/218318
+kick.mp3       - "Soccer Ball Kick" by bittermelonheart, freesound.org/s/555042
+f1_pass.mp3    - "F1practice3MelbGP2012" by Ears68, freesound.org/s/150337
+f1_loop.mp3    - "F-1 race cars restart 1st lap Turn 11" by Ears68, freesound.org/s/150338
+f1_start.mp3   - "F-1 race car idle and race start" by Ears68, freesound.org/s/181187
