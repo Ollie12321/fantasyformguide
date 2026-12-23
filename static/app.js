@@ -161,7 +161,7 @@
         return (!posV || r.pos === posV) && r.price <= mx && (!term || (r.name + ' ' + r.team).toLowerCase().indexOf(term) > -1);
       }).sort(function (a, b) { var x = a[sortK], y = b[sortK]; return (typeof x === 'string' ? x.localeCompare(y) : x - y) * dir; })
         .slice(0, 200).map(function (r) {
-          return '<tr><td><b>' + esc(r.name) + '</b><small>' + esc(r.team) + ' · ' + r.pos + '</small></td><td>' + esc(r.fx) + '</td>' +
+          return '<tr><td><b>' + (r.s ? '<a href="/players/' + r.s + '/">' + esc(r.name) + '</a>' : esc(r.name)) + '</b><small>' + esc(r.team) + ' · ' + r.pos + '</small></td><td>' + esc(r.fx) + '</td>' +
             '<td class="n">£' + (r.price / 10).toFixed(1) + 'm</td><td class="n">' + r.own.toFixed(1) + '%</td><td class="n">' + r.form.toFixed(1) + '</td>' +
             '<td class="n">' + r.xgi90.toFixed(2) + '</td><td class="n">' + r.pts + '</td><td class="n"><b style="color:var(--lime);font-family:var(--led)">' + r.proj.toFixed(1) + '</b></td><td class="n">' + r.proj6.toFixed(1) + '</td></tr>';
         }).join('');

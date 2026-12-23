@@ -340,7 +340,7 @@ gtag('js',new Date());gtag('config','{GA_ID}');
       <p class="fine">Not affiliated with the Premier League, Fantasy Premier League, Six Nations Rugby or Formula 1. Team, driver and player names are used for information only.</p>
     </div>
     <div class="foot-links">
-      <a href="/about/">About and method</a><a href="/contact/">Contact</a><a href="/privacy/">Privacy and cookies</a><a href="/safer-gambling/">Safer gambling</a>
+      <a href="/gameweek-preview/">Gameweek preview</a><a href="/about/">About and method</a><a href="/contact/">Contact</a><a href="/privacy/">Privacy and cookies</a><a href="/safer-gambling/">Safer gambling</a>
     </div>
   </div>
 </footer>
@@ -395,11 +395,195 @@ def board(items, metric_key="proj", fmt=lambda v: f"{v:.1f}", label="pts", cls="
     top = max(p[metric_key] for p in items) or 1
     rows = "".join(
         f"""<li style="--w:{max(6, p[metric_key] / top * 100):.0f}%"><span class="rk">{i + 1:02d}</span>
-<span class="nm"><b>{esc(p['name'])}</b><small>{esc(p['team'])} · {p['pos']} · {price(p['price'])} · {esc(p['fx'])}</small></span>
+<span class="nm"><b>{f'<a href="/players/{p["slug"]}/">{esc(p["name"])}</a>' if p.get("slug") else esc(p['name'])}</b><small>{esc(p['team'])} · {p['pos']} · {price(p['price'])} · {esc(p['fx'])}</small></span>
 <span class="bar"><span></span></span><span class="val">{fmt(p[metric_key])}<small>{label}</small></span></li>"""
         for i, p in enumerate(items)
     )
     return f'<ol class="board {cls}">{rows}</ol>'
+
+
+# ================================================================ player pages + gameweek preview (search content)
+import unicodedata as _ud
+
+
+def slugify(s):
+    s = _ud.normalize("NFKD", s).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+
+
+def shirt_svg(kit, label):
+    """Small kit-coloured shirt badge (colours only, no club marks)."""
+    stripe = kit.get("stripe")
+    pat = (f'<defs><pattern id="st{abs(hash(label)) % 99999}" width="14" height="10" patternUnits="userSpaceOnUse"><rect width="7" height="10" fill="{kit["shirt"]}"/>'
+           f'<rect x="7" width="7" height="10" fill="{stripe}"/></pattern></defs>') if stripe else ""
+    body = f'url(#st{abs(hash(label)) % 99999})' if stripe else kit["shirt"]
+    sleeve = kit.get("sleeve") or kit["shirt"]
+    band = f'<rect x="22" y="38" width="56" height="10" fill="{kit["band"]}"/>' if kit.get("band") else ""
+    fg = "#13243d" if sum(int(kit["shirt"][i:i + 2], 16) for i in (1, 3, 5)) > 480 else "#ffffff"
+    return (f'<svg class="shirt" viewBox="0 0 100 100" aria-hidden="true">{pat}'
+            f'<path d="M22 20 L8 34 L18 46 L24 41 Z" fill="{sleeve}"/><path d="M78 20 L92 34 L82 46 L76 41 Z" fill="{sleeve}"/>'
+            f'<path d="M22 20 L38 13 Q50 21 62 13 L78 20 L78 92 L22 92 Z" fill="{body}"/>{band}'
+            f'<path d="M22 20 L38 13 Q50 21 62 13 L78 20 L78 92 L22 92 Z" fill="none" stroke="rgba(11,26,18,.25)" stroke-width="2"/>'
+            f'<text x="50" y="72" text-anchor="middle" font-family="Archivo, sans-serif" font-weight="900" font-size="22" fill="{fg}" '
+            f'stroke="{kit["shirt"] if stripe else "none"}" stroke-width="{4 if stripe else 0}" paint-order="stroke">{label}</text></svg>')
+
+
+BAND_NAME = {0: "Blank", 1: "Great", 2: "Good", 3: "Even", 4: "Tough", 5: "Brutal"}
+
+
+def build_player_pages(write, page, players, pool, teams, future_gws, team_fx, gw, stamp):
+    by_pos = {}
+    for p in sorted(players, key=lambda p: -p["proj"]):
+        by_pos.setdefault(p["pos"], []).append(p)
+    pool_rank = {p["id"]: i + 1 for i, p in enumerate(pool)}
+    p6_sorted = {pos: sorted(lst, key=lambda p: -p["proj6"]) for pos, lst in by_pos.items()}
+    out = []
+    for p in players:
+        if not p.get("slug"):
+            continue
+        tm = teams[p["tid"]]
+        kit = kit_for(p["team"])
+        pos_list = by_pos[p["pos"]]
+        rk = next(i for i, q in enumerate(pos_list) if q["id"] == p["id"]) + 1
+        rk6 = next(i for i, q in enumerate(p6_sorted[p["pos"]]) if q["id"] == p["id"]) + 1
+        n_pos = len(pos_list)
+        fxs = team_fx.get(p["tid"], {})
+        bands = [b for g in future_gws[:3] for (_, _, b) in fxs.get(g, [])] or [3]
+        avg_band = sum(bands) / len(bands)
+        diff = p["form"] - p["ppg"]
+        # plain-English verdict from the numbers
+        notes = []
+        if p["chance"] is not None and p["chance"] < 100 and p["news"]:
+            notes.append(f"Flagged: {esc(p['news'])} ({p['chance']}% chance of playing).")
+        cap = pool_rank.get(p["id"])
+        if cap and cap <= 5:
+            notes.append(f"One of our top five captain options for Gameweek {gw}, ranked {cap} overall.")
+        elif cap and cap <= 15:
+            notes.append(f"Ranked {cap} overall for Gameweek {gw}, so a captain option in the right week.")
+        if diff >= 1.5:
+            notes.append(f"In form: averaging {p['form']:.1f} points lately against {p['ppg']:.1f} across the season.")
+        elif diff <= -1.5 and p["mins"] >= 450:
+            notes.append(f"Cooling off: {p['form']:.1f} points a game lately against {p['ppg']:.1f} across the season.")
+        if avg_band <= 2.3:
+            notes.append("The next three fixtures look kind on our ratings.")
+        elif avg_band >= 3.7:
+            notes.append("The next three fixtures look tough on our ratings.")
+        if p["own"] < 5 and rk6 <= max(5, n_pos // 10):
+            notes.append(f"Only {p['own']:.1f}% of managers own him, which makes him a genuine differential.")
+        elif p["own"] >= 30:
+            notes.append(f"Owned by {p['own']:.1f}% of managers, so not having him is the bigger risk if he hauls.")
+        if p["rise"] > 0:
+            notes.append("His price rose this gameweek.")
+        elif p["rise"] < 0:
+            notes.append("His price dropped this gameweek.")
+        if p["chance"] is not None and p["chance"] <= 50:
+            verdict, vcls = "Avoid for now", "cold"
+        elif rk6 <= max(3, n_pos // 12):
+            verdict, vcls = "Strong buy", "hot"
+        elif rk6 <= max(8, n_pos // 5):
+            verdict, vcls = "Worth a look", "warm"
+        else:
+            verdict, vcls = "Watchlist", "even"
+        if not notes:
+            notes.append("Nothing stands out either way this week: a squad player rather than a priority.")
+        strip = "".join(
+            "<div class='fx-gw'><span>GW{g}</span>{cells}<b>{pts:.1f}</b></div>".format(
+                g=g, pts=p["gwp"][k],
+                cells="".join(f"<i class='fd f{b}'>{esc(o)} {'H' if h else 'a'}</i>" for o, h, b in fxs.get(g, [])) or "<i class='fd f0'>Blank</i>")
+            for k, g in enumerate(future_gws))
+        sim = sorted([q for q in pos_list if q["id"] != p["id"] and q.get("slug") and q["mins"] > 0], key=lambda q: (abs(q["price"] - p["price"]), -q["proj"]))[:4]
+        sim.sort(key=lambda q: -q["proj"])
+        mates = [q for q in sorted(players, key=lambda q: -q["proj"]) if q["tid"] == p["tid"] and q["id"] != p["id"] and q.get("slug")][:3]
+        link = lambda q: f'<li><a href="/players/{q["slug"]}/"><b>{esc(q["name"])}</b><small>{esc(q["team"])} · {q["pos"]} · {price(q["price"])}</small><span>{q["proj"]:.1f}</span></a></li>'
+        tiles = "".join(f'<div class="ptile"><b>{v}</b><span>{k}</span></div>' for k, v in [
+            (f"Projected GW{gw}", f"{p['proj']:.1f}"), ("Next 6 GWs", f"{p['proj6']:.1f}"), ("Price", price(p["price"])),
+            ("Owned", f"{p['own']:.1f}%"), ("Form", f"{p['form']:.1f}"), ("Points", p["pts"]), ("Minutes", p["mins"]),
+            ("Goals", p["goals"]), ("Assists", p["assists"]), ("xGI per 90", f"{p['xgi90']:.2f}")])
+        crumbs = json.dumps({"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
+            {"@type": "ListItem", "position": 1, "name": "Projections", "item": f"{SITE_URL}/players/"},
+            {"@type": "ListItem", "position": 2, "name": p["full"], "item": f"{SITE_URL}/players/{p['slug']}/"}]})
+        body = f"""
+<section class="phead pl-head">
+  {shirt_svg(kit, p['pos'])}
+  <div>
+    <p class="kicker"><a href="/players/">Projections</a> · {esc(tm['name'])} · {POS_LONG[p['pos']][:-1]}</p>
+    <h1>{esc(p['full'])}</h1>
+    <p class="lede">{esc(p['name'])} costs {price(p['price'])} in Fantasy Premier League and is owned by {p['own']:.1f}% of managers. Our model projects {p['proj']:.1f} points for Gameweek {gw}, ranked {rk} of {n_pos} {POS_LONG[p['pos']].lower()}.</p>
+    <span class="verdict {vcls}">{verdict}</span>
+  </div>
+</section>
+<section class="ptiles">{tiles}</section>
+<section class="panel"><div class="panel-h"><h2>Fixtures and projected points</h2></div><div class="fx-strip">{strip}</div>
+<p class="muted">Fixture colours come from our attack and defence ratings. Points are model projections, not promises.</p></section>
+<section class="panel"><h2>Our read</h2><ul class="list">{''.join(f'<li>{n}</li>' for n in notes)}</ul>
+<span class="stamp">Updated {esc(stamp)}</span></section>
+<section class="split">
+  <div class="panel"><h2>{POS_LONG[p['pos']]} at a similar price</h2><ul class="plinks">{''.join(link(q) for q in sim) or '<li class="muted">None close in price.</li>'}</ul></div>
+  <div class="panel"><h2>{esc(tm['name'])} teammates</h2><ul class="plinks">{''.join(link(q) for q in mates)}</ul></div>
+</section>
+<div class="cta-row"><a class="btn hot" href="/captain-clash/">Play Captain Clash</a><a class="btn ghost" href="/captains/">Captain rankings</a><a class="btn ghost" href="/fixtures/">Fixture planner</a></div>
+<script type="application/ld+json">{crumbs}</script>"""
+        title = f"{p['full']} FPL: Price, Form, Fixtures and GW{gw} Projection | {SITE_NAME}"
+        desc = f"{p['name']} ({tm['name']}, {p['pos']}, {price(p['price'])}): projected {p['proj']:.1f} FPL points in Gameweek {gw}, {p['proj6']:.1f} over six. Form, fixtures and our verdict."
+        write(f"/players/{p['slug']}/", page(f"/players/{p['slug']}/", title, desc, body, "pl-page"))
+        out.append(p["slug"])
+    return out
+
+
+def build_preview(write, page, players, pool, teams, fixtures_gw, team_fx, gw, deadline_txt, match, stamp):
+    """A short written preview, generated from the same numbers, refreshed every build."""
+    import random
+    rnd = random.Random(gw)
+    pick = lambda opts: rnd.choice(opts)
+    link = lambda p: f'<a href="/players/{p["slug"]}/">{esc(p["name"])}</a>' if p.get("slug") else esc(p["name"])
+    caps = pool[:3]
+    team_scores = []
+    for tid, t in teams.items():
+        fl = team_fx.get(tid, {}).get(gw, [])
+        if fl:
+            team_scores.append((min(b for _, _, b in fl), len(fl), t["name"], ", ".join(f"{o} ({'H' if h else 'A'})" for o, h, _ in fl)))
+    team_scores.sort()
+    good = [x for x in team_scores if x[0] <= 2][:4]
+    bad = [x for x in team_scores[::-1] if x[0] >= 4][:3]
+    diffs = [p for p in pool if p["own"] < 5][:3]
+    hot = sorted([p for p in pool if p["mins"] >= 600], key=lambda p: -(p["form"] - p["ppg"]))[:3]
+    flagged = sorted([p for p in players if p["news"] and p["chance"] is not None and p["chance"] < 75 and p["own"] >= 5], key=lambda p: -p["own"])[:5]
+    dgw = [t["name"] for tid, t in teams.items() if len(team_fx.get(tid, {}).get(gw, [])) > 1]
+    blank = [t["name"] for tid, t in teams.items() if not team_fx.get(tid, {}).get(gw)]
+    c1, c2, c3 = (caps + [None, None, None])[:3]
+    intro = pick([
+        f"Gameweek {gw} has {len(fixtures_gw)} matches and the deadline is {deadline_txt}.",
+        f"The Gameweek {gw} deadline is {deadline_txt}, with {len(fixtures_gw)} matches to plan around.",
+    ])
+    if match:
+        intro += " " + pick([f"The pick of the fixtures on paper is {esc(match['label'])} ({esc(match['when'])}).",
+                             f"{esc(match['label'])} ({esc(match['when'])}) is the game everyone will be watching."])
+    if dgw:
+        intro += f" Doubles: {esc(', '.join(dgw))}."
+    if blank:
+        intro += f" Blanks: {esc(', '.join(blank))}."
+    cap_txt = ""
+    if c1:
+        cap_txt = (f"<p>{link(c1)} leads our captain model on {c1['proj']:.1f} projected points ({esc(c1['fx'])}). "
+                   + pick([f"He is averaging {c1['xgi90']:.2f} expected goal involvements per 90.", f"His form reads {c1['form']:.1f} against a season average of {c1['ppg']:.1f}."]) + "</p>")
+    if c2 and c3:
+        cap_txt += f"<p>Next come {link(c2)} ({c2['proj']:.1f}, {esc(c2['fx'])}) and {link(c3)} ({c3['proj']:.1f}, {esc(c3['fx'])}). The full order is on the <a href=\"/captains/\">captain rankings</a>.</p>"
+    li = lambda rows: "".join(f"<li>{r}</li>" for r in rows)
+    body = page_head(f"FPL · Gameweek {gw}", f"Gameweek {gw} preview",
+                     f"Captains, fixtures to target, differentials and injury news for FPL Gameweek {gw}, written from our model's numbers.", stamp) + f"""
+<article class="prose panel">
+<h2>The week ahead</h2><p>{intro}</p>
+<h2>Captaincy</h2>{cap_txt}
+<h2>Fixtures to target</h2><ul class="list">{li(f"{esc(n)} play {esc(f)}, rated {BAND_NAME[b].lower()}" for b, _, n, f in good) or '<li>No standout fixtures this week.</li>'}</ul>
+<h2>Fixtures to avoid</h2><ul class="list">{li(f"{esc(n)} play {esc(f)}, rated {BAND_NAME[b].lower()}" for b, _, n, f in bad) or '<li>Nothing brutal this week.</li>'}</ul>
+<h2>Differentials</h2><ul class="list">{li(f"{link(p)} ({esc(p['team'])}, {price(p['price'])}): {p['proj']:.1f} projected, {p['own']:.1f}% owned" for p in diffs)}</ul>
+<h2>Hot form</h2><ul class="list">{li(f"{link(p)}: {p['form']:.1f} a game lately against {p['ppg']:.1f} this season" for p in hot)}</ul>
+<h2>Injury watch</h2><ul class="list">{li(f"{link(p)} ({p['own']:.1f}% owned): {esc(p['news'])}" for p in flagged) or '<li>No big-name doubts right now.</li>'}</ul>
+<p class="muted">Every number here comes from our projection model using public FPL data. They are estimates, not promises. Updated twice a day.</p>
+</article>
+<div class="cta-row"><a class="btn hot" href="/captain-clash/">Play Captain Clash</a><a class="btn ghost" href="/players/">All projections</a></div>"""
+    write("/gameweek-preview/", page("/gameweek-preview/", f"FPL Gameweek {gw} Preview: Captains, Fixtures and Differentials | {SITE_NAME}",
+                                     f"FPL Gameweek {gw} preview: who to captain, fixtures to target and avoid, differentials and injury news.", body))
 
 
 # ================================================================ build
@@ -427,7 +611,25 @@ def build(cache=False):
             "goals": p["goals_scored"], "assists": p["assists"], "xgi90": f(p["expected_goal_involvements_per_90"]),
             "proj": round(proj, 2), "proj6": round(proj6, 1), "fx": fixture_label(fx_by_gw[gw].get(p["team"], []), teams),
             "news": p.get("news") or "", "chance": p["chance_of_playing_next_round"], "rise": p.get("cost_change_event", 0),
+            "full": f'{p["first_name"]} {p["second_name"]}'.strip(),
+            "gwp": [round(project_player(p, fx_by_gw[g].get(p["team"], []), att, dfn, avg, games), 1) for g in future_gws],
         })
+    # pages for every player who has played or is owned
+    seen_slugs = set()
+    for pl in sorted(players, key=lambda q: -q["own"]):
+        if pl["mins"] > 0 or pl["own"] >= .5:
+            sl = slugify(pl["full"]) or str(pl["id"])
+            if sl in seen_slugs:
+                sl = f"{sl}-{pl['team'].lower()}"
+            seen_slugs.add(sl)
+            pl["slug"] = sl
+    team_fx = {}
+    for tid in teams:
+        for g in future_gws:
+            for opp, home in fx_by_gw[g].get(tid, []):
+                sc = fixture_lambda(tid, opp, home, att, dfn, avg) - fixture_lambda(opp, tid, not home, att, dfn, avg)
+                band = 1 if sc > 0.8 else 2 if sc > 0.25 else 3 if sc > -0.25 else 4 if sc > -0.8 else 5
+                team_fx.setdefault(tid, {}).setdefault(g, []).append((teams[opp]["short_name"], home, band))
     pool = sorted([p for p in players if p["mins"] >= MIN_MINUTES and p["proj"] > 0], key=lambda p: -p["proj"])
     deadline_uk = datetime.fromisoformat(nxt["deadline_time"].replace("Z", "+00:00")).astimezone(UK)
     deadline_txt = deadline_uk.strftime("%A %-d %B, %H:%M")
@@ -507,6 +709,8 @@ def build(cache=False):
   </div>
 </section>
 
+<a class="preview-cta rv" href="/gameweek-preview/"><b>Gameweek {gw} <em>preview</em>: captains, fixtures, differentials</b><span>Read it →</span></a>
+
 <section class="split rv">
   <div class="panel tilt">
     <div class="panel-h"><h2>Captain board</h2><a href="/captains/">Top 25 →</a></div>
@@ -575,7 +779,7 @@ def build(cache=False):
                              f"Who to captain in FPL Gameweek {gw}? The top 25 options ranked by projected points from expected goals, assists and fixtures.", body))
 
     # ---- projections
-    pdata = [{k: p[k] for k in ("name", "team", "pos", "price", "own", "proj", "proj6", "form", "pts", "xgi90", "fx")}
+    pdata = [{**{k: p[k] for k in ("name", "team", "pos", "price", "own", "proj", "proj6", "form", "pts", "xgi90", "fx")}, "s": p.get("slug", "")}
              for p in sorted([p for p in players if p["mins"] >= 90], key=lambda p: -p["proj"])]
     opts = "".join(f'<option value="{v}">£{v / 10:.1f}m</option>' for v in range(45, 150, 5))
     body = vis_head("galaxy", None, "Every player", "Projections", "Filter by position and price, search by name, sort by any column. Drag the galaxy to spin it: every dot is a player.", stamp,
@@ -748,6 +952,10 @@ def build(cache=False):
 <li><a href="https://www.gamcare.org.uk" rel="nofollow noopener" target="_blank">GamCare</a></li></ul></div></section>"""))
     write("/404.html", page("/404.html", f"Offside | {SITE_NAME}", "Page not found.",
                             page_head("404", "Offside.", 'That page has moved or never existed. <a href="/">Back to this week\'s picks</a>.')))
+
+    # ---- search content: a page per player and a written gameweek preview
+    build_player_pages(write, page, players, pool, teams, future_gws, team_fx, gw, stamp)
+    build_preview(write, page, players, pool, teams, [m for m in fixtures if m.get("event") == gw], team_fx, gw, deadline_txt, match, stamp)
 
     # ---- seo files
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
