@@ -48,9 +48,12 @@ async function init() {
   // weather: about one visit in five gets rain (it stays the same for the whole hour)
   const hr = Math.floor(Date.now() / 36e5), wxRoll = ((hr * 2654435761) >>> 0) % 100;
   const rain = Q.get('wx') ? Q.get('wx') === 'rain' : wxRoll < 20;
+  const mon = new Date().getMonth(), dayN = Math.floor(Date.now() / 864e5), snowRoll = ((dayN * 2246822519) >>> 0) % 100;
+  const snow = Q.get('wx') ? Q.get('wx') === 'snow' : (!rain && (mon === 11 || mon <= 1) && snowRoll < 22);
   uNight.value = lightsOn ? 1 : 0;
   const H0 = document.documentElement; H0.classList.remove('tod-day', 'tod-dusk', 'tod-night'); H0.classList.add('tod-' + (night ? 'night' : dusk ? 'dusk' : 'day'));
   if (rain) canvas.parentElement.classList.add('wx-rain');
+  if (snow) canvas.parentElement.classList.add('wx-snow');
 
   // ---------- sky (three.js Sky: physically based atmosphere) + image-based light from it
   const { Sky } = await import('three/addons/objects/Sky.js');
@@ -161,9 +164,22 @@ async function init() {
     const streaks = new THREE.LineSegments(geo, rainMat); streaks.frustumCulled = false; scene.add(streaks);
   }
 
+  // ---------- snow: soft flakes drifting down (vertex shader, no CPU work)
+  if (snow) {
+    const N = small ? 1500 : 3600, pos = new Float32Array(N * 3), sd = new Float32Array(N);
+    for (let i = 0; i < N; i++) { pos.set([(rnd() - .5) * 130, rnd() * 34, (rnd() - .5) * 90 + 6], i * 3); sd[i] = rnd(); }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('aSeed', new THREE.BufferAttribute(sd, 1));
+    const snowMat = new THREE.ShaderMaterial({
+      uniforms: { uTime, uNight, uPx: { value: renderer.getPixelRatio() } }, transparent: true, depthWrite: false, fog: false,
+      vertexShader: 'attribute float aSeed; uniform float uTime; uniform float uPx; varying float vA; void main(){ vec3 p = position; float sp = 1.1 + aSeed * 1.3; p.y = mod(p.y - uTime * sp, 34.0); p.x += sin(uTime * (0.4 + aSeed) + aSeed * 30.0) * 1.2; p.z += cos(uTime * 0.5 + aSeed * 20.0) * 0.8; vec4 mv = modelViewMatrix * vec4(p, 1.0); gl_PointSize = uPx * (2.0 + aSeed * 3.5) * (60.0 / max(8.0, -mv.z)); vA = 0.55 + aSeed * 0.45; gl_Position = projectionMatrix * mv; }',
+      fragmentShader: 'uniform float uNight; varying float vA; void main(){ vec2 d = gl_PointCoord - 0.5; float a = smoothstep(0.5, 0.1, length(d)); gl_FragColor = vec4(vec3(1.0) * (1.0 + uNight * 0.6), a * vA); }',
+    });
+    const flakes = new THREE.Points(geo, snowMat); flakes.frustumCulled = false; scene.add(flakes);
+  }
+
   // ---------- shared materials
   const concrete = new THREE.MeshStandardMaterial({ color: 0xe9eee9, roughness: .85 });
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0xf7f9f6, roughness: .5, metalness: .1 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0xf7f9f6, roughness: snow ? .9 : .5, metalness: snow ? 0 : .1 });
   const white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .3 });
   const steel = new THREE.MeshStandardMaterial({ color: 0xb9c4bd, metalness: .6, roughness: .4 });
 
@@ -306,6 +322,7 @@ async function init() {
   const ground = (color, w = 170, d = 140) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ color, roughness: 1 })); m.rotation.x = -Math.PI / 2; m.position.y = -0.02; m.receiveShadow = true; scene.add(m); };
 
   // ---------- a stadium around a pitch (football and rugby)
+  let bigScreen = null;
   function stadium(PW, PH, drawLines, stripes) {
     const W = small ? 2048 : 3072, H = Math.round(W * (PH + 3) / (PW + 3));
     const pt = tex(W, H, (g, w, h) => {
@@ -323,13 +340,41 @@ async function init() {
     });
     const pitch = new THREE.Mesh(new THREE.PlaneGeometry(PW + 3, PH + 3), new THREE.MeshStandardMaterial({ map: pt, roughness: rain ? .42 : .95, envMapIntensity: rain ? 1.4 : 1 }));
     pitch.rotation.x = -Math.PI / 2; pitch.receiveShadow = true; scene.add(pitch);
-    ground(rain ? 0x2a8236 : 0x2f8f3d);
+    ground(snow ? 0xe6eeec : rain ? 0x2a8236 : 0x2f8f3d);
     stand(PW + 6, (g) => { g.position.set(0, 0, -(PH / 2 + 4.2)); g.rotation.y = Math.PI; }, .5);
     stand(PH + 4, (g) => { g.position.set(-(PW / 2 + 4.2), 0, 0); g.rotation.y = -Math.PI / 2; }, 1);
     stand(PH + 4, (g) => { g.position.set(PW / 2 + 4.2, 0, 0); g.rotation.y = Math.PI / 2; }, 0);
     board(PW - 4, 0, -(PH / 2 + 1.9), 0);
     board(PH - 6, -(PW / 2 + 2.6), 0, Math.PI / 2);
     board(PH - 6, PW / 2 + 2.6, 0, -Math.PI / 2);
+    {
+      const SW = 13, SH = SW * 9 / 16, g = new THREE.Group(), live = tier === 'high' && !small;
+      const rt = live ? new THREE.WebGLRenderTarget(512, 288, { samples: 2 }) : null;
+      const still = tex(512, 288, (c, w, h) => { const gr = c.createLinearGradient(0, 0, w, h); gr.addColorStop(0, '#0fa356'); gr.addColorStop(1, '#0b1a12'); c.fillStyle = gr; c.fillRect(0, 0, w, h); c.fillStyle = '#fff'; c.textAlign = 'center'; c.font = '900 54px "Archivo", sans-serif'; c.fillText('FANTASY', w / 2, 120); c.fillStyle = '#c8f53c'; c.font = 'italic 900 54px "Archivo", sans-serif'; c.fillText('FORM GUIDE', w / 2, 182); });
+      const scrM = new THREE.MeshBasicMaterial({ map: live ? rt.texture : still, color: new THREE.Color(.92, .92, .92), fog: false });
+      const scr = new THREE.Mesh(new THREE.PlaneGeometry(SW, SH), scrM); g.add(scr);
+      const frameM = new THREE.MeshStandardMaterial({ color: 0x15191a, roughness: .5, metalness: .4 });
+      const fr = new THREE.Mesh(new THREE.BoxGeometry(SW + .7, SH + 2.4, .6), frameM); fr.position.set(0, -.75, -.35); fr.castShadow = true; g.add(fr);
+      const sbT = tex(1024, 96, () => {}), sbM = new THREE.MeshBasicMaterial({ map: sbT, fog: false });
+      const strip = new THREE.Mesh(new THREE.PlaneGeometry(SW, SW * 96 / 1024), sbM); strip.position.set(0, -SH / 2 - .85, .01); g.add(strip);
+      let lastS = '';
+      const drawStrip = (tag) => { const c = sbT.image.getContext('2d'), w = 1024, h = 96, key = SB.s.join('-') + tag; if (key === lastS) return; lastS = key; c.fillStyle = '#0b1a12'; c.fillRect(0, 0, w, h); c.font = '900 56px "Archivo", sans-serif'; c.textBaseline = 'middle'; c.fillStyle = SB.cols[0]; c.fillRect(0, 0, 14, h); c.fillStyle = SB.cols[1]; c.fillRect(w - 14, 0, 14, h); c.fillStyle = '#fff'; c.textAlign = 'left'; c.fillText(SB.names[0], 40, 52); c.textAlign = 'right'; c.fillText(SB.names[1], w - 40, 52); c.textAlign = 'center'; c.fillStyle = '#c8f53c'; c.fillText(SB.s[0] + ' - ' + SB.s[1], w / 2, 52); if (tag) { c.fillStyle = '#ff5a1f'; c.font = '900 30px "Archivo", sans-serif'; c.fillText(tag, w / 2 + 190, 52); } sbT.needsUpdate = true; };
+      [-SW / 2 + 1, SW / 2 - 1].forEach((x) => { const leg = new THREE.Mesh(new THREE.CylinderGeometry(.22, .3, 8, 8), steel); leg.position.set(x, -SH / 2 - 5.5, -.4); g.add(leg); });
+      g.position.set(PW / 2 - 1, FRONT + ROWS * RISE + SH / 2 - 1.4, -(PH / 2 + 4.2 + ROWS * DEPTH * .75)); g.rotation.y = -.26; scene.add(g);
+      const tvCam = new THREE.PerspectiveCamera(38, 16 / 9, .5, 260), tvLook = new THREE.Vector3(), tvPos = new THREE.Vector3();
+      let fN = 0;
+      bigScreen = {
+        g, tvCam, rt,
+        update(dt) {
+          drawStrip(replay ? 'REPLAY' : '');
+          if (!live || !cfg.ballV) return;
+          if (++fN % 2) return;
+          const b = cfg.ballV();
+          tvPos.set(b.x * .8, 16, PH / 2 + 3); tvCam.position.lerp(tvPos, fN < 3 ? 1 : .2); tvLook.lerp(b, fN < 3 ? 1 : .25); tvCam.lookAt(tvLook);
+          scr.visible = false; const hid = cardObjs.flatMap((o) => [o.grp, o.ring, o.lead]), vis = hid.map((m) => m.visible); hid.forEach((m) => { m.visible = false; }); const prev = renderer.getRenderTarget(); renderer.setRenderTarget(rt); renderer.clear(); renderer.render(scene, tvCam); renderer.setRenderTarget(prev); scr.visible = true; hid.forEach((m, k) => { m.visible = vis[k]; });
+        },
+      };
+    }
     const headMatF = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff6d8, emissiveIntensity: lightsOn ? 9 : .35 });
     [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sz]) => {
       const g = new THREE.Group();
@@ -632,7 +677,7 @@ async function init() {
     const bp = new THREE.Vector3(0, R, 0), bv = new THREE.Vector3(), axis = new THREE.Vector3();
     const roll = (dx, dz, k) => { const s = Math.hypot(dx, dz); if (s < 1e-4) return; axis.set(dz / s, 0, -dx / s); ball.rotateOnWorldAxis(axis, s * k / R); };
     const syncBall = () => { ball.position.copy(bp); bsh.position.set(bp.x, .02, bp.z); const ss = 1 / (1 + Math.max(0, bp.y - R) * .35); bsh.scale.setScalar(ss); bsh.material.opacity = .28 * ss; };
-    out.ballX = () => bp.x; out.follow = { at: 10, k: .75, min: -26, max: 8 };
+    out.ballX = () => bp.x; out.ballV = () => bp; out.follow = { at: 10, k: .75, min: -26, max: 8 };
     if (!em) { syncBall(); return out; }
 
     // ---------- the match: Yuka steers all 22 players; a small rule set (pass, dribble, tackle, shoot, save) plays the game
@@ -973,7 +1018,7 @@ async function init() {
     const shadow = blob(.32);
     const bp = new THREE.Vector3(0, BR, 0);
     const syncBall = () => { ball.position.copy(bp); shadow.position.set(bp.x, .02, bp.z); const sc = 1 / (1 + Math.max(0, bp.y - BR) * .4); shadow.scale.setScalar(sc); shadow.material.opacity = .26 * sc; };
-    out.ballX = () => bp.x; out.follow = { at: 23, k: 1, min: -44, max: 3 };
+    out.ballX = () => bp.x; out.ballV = () => bp; out.follow = { at: 23, k: 1, min: -44, max: 3 };
     if (!em) { ball.rotation.set(0, .5, -1.15); syncBall(); return out; }
 
     // ---------- the match: 15 v 15, Yuka steers everyone; carries, passes, tackles, rucks, tries and conversions
@@ -1567,6 +1612,7 @@ async function init() {
       o.mats[0].opacity = o.mats[1].opacity = o.a; o.lead.material.opacity = o.a * .9; o.ring.material.opacity = o.a * (.5 + Math.sin(t * 2 + o.i) * .25);
     });
     updaters.forEach((u) => u(t, fdt));
+    if (bigScreen) bigScreen.update(fdt);
     if (composer) composer.render(fdt); else renderer.render(scene, camera);
 
     // if this machine struggles, drop the heavy effects, then the resolution
@@ -1580,7 +1626,7 @@ async function init() {
       }
     }
   }
-  if (Q.has('debug')) window.__s = { scene, THREE, camera, renderer };
+  if (Q.has('debug')) window.__s = { scene, THREE, camera, renderer, get composer() { return composer; }, get bigScreen() { return bigScreen; } };
   if (reduce) { frame(); canvas.classList.add('live'); return; }
   renderer.setAnimationLoop(() => { if (visible && !document.hidden) frame(); });
   canvas.classList.add('live');
