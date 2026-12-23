@@ -23,6 +23,7 @@ async function init() {
   scene.fog = new THREE.Fog(0xe2f1f6, 80, 200);
   const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 420);
   const updaters = [];
+  const uTime = { value: 0 };
 
   // ---------- light: a bright afternoon
   scene.add(new THREE.HemisphereLight(0xd8f1ff, 0x4a8a3c, 1.25));
@@ -46,41 +47,84 @@ async function init() {
   const white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .3 });
   const steel = new THREE.MeshStandardMaterial({ color: 0xb9c4bd, metalness: .6, roughness: .4 });
 
-  // ---------- painted crowd: colourful terraces, drawn sharp at high resolution
-  const crowd = tex(2048, 512, (g, w, h) => {
-    g.fillStyle = '#c9d3cd'; g.fillRect(0, 0, w, h);
-    const shirts = ['#ff5a1f', '#ffffff', '#1d7a43', '#c6f432', '#0d1f16', '#8fd3ff', '#ffc93c', '#e9eef0', '#0fa356', '#e63946'];
-    const skins = ['#f1c27d', '#e0ac69', '#c68642', '#8d5524', '#ffdbac', '#6b4226'];
-    const rowH = h / 16;
-    for (let r = 0; r < 16; r++) {
-      const y0 = r * rowH;
-      g.fillStyle = 'rgba(0,0,0,.10)'; g.fillRect(0, y0 + rowH - 5, w, 5);
-      for (let x = 4; x < w; x += 14) {
-        if (rnd() > .84) continue;
-        const jx = x + (rnd() - .5) * 3, lift = rnd() < .05 ? -5 : 0;
-        g.fillStyle = shirts[(rnd() * shirts.length) | 0];
-        g.beginPath(); g.roundRect(jx - 5.5, y0 + 13 + lift, 11, 14, [5, 5, 1, 1]); g.fill();
-        g.fillStyle = skins[(rnd() * skins.length) | 0];
-        g.beginPath(); g.arc(jx, y0 + 9 + lift, 4.2, 0, Math.PI * 2); g.fill();
-        if (lift) { g.fillStyle = g.fillStyle; g.fillRect(jx - 7, y0 + 2, 2, 9); g.fillRect(jx + 5, y0 + 2, 2, 9); }
+  // ---------- 3D crowd: thousands of individual fans on stepped terraces.
+  // Each one bobs, some jump on their own, and a Mexican wave runs round the ground (all on the GPU).
+  const pick = (arr) => arr[(rnd() * arr.length) | 0];
+  const concreteDark = new THREE.MeshStandardMaterial({ color: 0xc3ccc4, roughness: .9 });
+  const trim = new THREE.MeshStandardMaterial({ color: 0x0fa356, roughness: .5 });
+  const crowdMat = (stretch, lift) => {
+    const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .8 });
+    m.onBeforeCompile = (sh) => {
+      sh.uniforms.uTime = uTime;
+      sh.vertexShader = 'attribute float aPhase;\nattribute float aWave;\nuniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+        float wv = pow(max(0.0, sin(aWave * 6.2832 * 2.0 - uTime * 1.15)), 16.0);
+        float cyc = fract(uTime * (0.32 + aPhase * 0.25) + aPhase * 7.0);
+        float jp = step(0.5, fract(aPhase * 13.7)) * (cyc < 0.14 ? sin(cyc / 0.14 * 3.14159) : 0.0);
+        transformed.y *= 1.0 + wv * ${stretch.toFixed(2)};
+        transformed.y += wv * ${lift.toFixed(2)} + jp * 0.34 + sin(uTime * 2.4 + aPhase * 6.2832) * 0.022 * (0.5 + aPhase);`);
+    };
+    m.customProgramCacheKey = () => 'crowd' + stretch + '_' + lift;
+    return m;
+  };
+  const BODY_H = 0.55;
+  const bodyMat = crowdMat(0.45, 0.32), headMat = crowdMat(0.0, 0.32 + BODY_H * 0.45), seatMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .6 });
+  const bodyGeo = new THREE.CylinderGeometry(0.15, 0.2, BODY_H, 7); bodyGeo.translate(0, BODY_H / 2, 0);
+  const headGeo = new THREE.IcosahedronGeometry(0.13, 1);
+  const seatGeo = new THREE.BoxGeometry(0.46, 0.3, 0.42); seatGeo.translate(0, 0.15, 0);
+  const shirts = ['#0fa356', '#0fa356', '#0fa356', '#ffffff', '#ffffff', '#ff5a1f', '#c8f53c', '#1d3557', '#e63946', '#8fd3ff', '#222a26', '#ffd23f', '#0b6b38'];
+  const skins = ['#f1c27d', '#e0ac69', '#c68642', '#8d5524', '#ffdbac', '#5c3a21', '#f6d0b1'];
+  const seatCols = ['#0e8a4a', '#0e8a4a', '#0e8a4a', '#0c7a41', '#ffffff'];
+  const ROWS = small ? 12 : 17, RISE = 0.52, DEPTH = 0.86, FRONT = 1.3, GAP = 0.62;
+  const tmp = new THREE.Object3D(), col = new THREE.Color(), wpos = new THREE.Vector3();
+  function stand(len, place) {
+    const grp = new THREE.Group();
+    place(grp); grp.updateMatrixWorld(true);
+    for (let r = 0; r < ROWS; r++) {
+      const hgt = FRONT + r * RISE;
+      const step = new THREE.Mesh(new THREE.BoxGeometry(len, hgt, DEPTH), r % 2 ? concrete : concreteDark);
+      step.position.set(0, hgt / 2, r * DEPTH + DEPTH / 2); step.receiveShadow = true; step.castShadow = r === ROWS - 1;
+      grp.add(step);
+    }
+    const backZ = ROWS * DEPTH, topY = FRONT + ROWS * RISE;
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(len, topY + 3.2, 0.5), concrete); wall.position.set(0, (topY + 3.2) / 2, backZ + .25); wall.castShadow = wall.receiveShadow = true; grp.add(wall);
+    const front = new THREE.Mesh(new THREE.BoxGeometry(len, .18, .2), trim); front.position.set(0, FRONT + .05, .05); grp.add(front);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(len + 1.5, .35, backZ + 4.5), roofMat);
+    roof.position.set(0, topY + 3.4, backZ / 2 - 1.5); roof.rotation.x = -0.07; roof.castShadow = true; grp.add(roof);
+    const fascia = new THREE.Mesh(new THREE.BoxGeometry(len + 1.5, .7, .25), trim);
+    fascia.position.set(0, topY + 3.45, -3.55); fascia.rotation.x = -0.07; grp.add(fascia);
+    const perRow = Math.floor(len / GAP), total = perRow * ROWS;
+    const seats = new THREE.InstancedMesh(seatGeo, seatMat, total);
+    const bodies = new THREE.InstancedMesh(bodyGeo, bodyMat, total);
+    const heads = new THREE.InstancedMesh(headGeo, headMat, total);
+    const phase = new Float32Array(total), wave = new Float32Array(total);
+    let n = 0, si = 0;
+    for (let r = 0; r < ROWS; r++) {
+      const fy = FRONT + r * RISE, z = r * DEPTH + DEPTH * .55;
+      for (let k = 0; k < perRow; k++) {
+        const x = -len / 2 + GAP / 2 + k * GAP;
+        tmp.position.set(x, fy, z); tmp.rotation.set(0, 0, 0); tmp.scale.set(1, 1, 1); tmp.updateMatrix();
+        seats.setMatrixAt(si, tmp.matrix); seats.setColorAt(si, col.set(pick(seatCols))); si++;
+        if (rnd() < 0.84) {
+          const jitter = (rnd() - .5) * .1, sc = .9 + rnd() * .22;
+          tmp.position.set(x + jitter, fy + 0.22, z - .02); tmp.rotation.set(0, (rnd() - .5) * .5, 0); tmp.scale.set(1, sc, 1); tmp.updateMatrix();
+          bodies.setMatrixAt(n, tmp.matrix); bodies.setColorAt(n, col.set(pick(shirts)));
+          tmp.position.set(x + jitter, fy + 0.22 + BODY_H * sc + 0.11, z - .02); tmp.scale.set(1, 1, 1); tmp.updateMatrix();
+          heads.setMatrixAt(n, tmp.matrix); heads.setColorAt(n, col.set(pick(skins)));
+          wpos.set(x, 0, z); grp.localToWorld(wpos);
+          phase[n] = rnd(); wave[n] = (Math.atan2(wpos.z, wpos.x) / (Math.PI * 2) + 1) % 1;
+          n++;
+        }
       }
     }
-  });
-  crowd.wrapS = THREE.RepeatWrapping;
-  const standMat = (rep) => { const t = crowd.clone(); t.needsUpdate = true; t.repeat.set(rep, 1); return new THREE.MeshStandardMaterial({ map: t, roughness: .9 }); };
-  function stand(len, place, posts = true) {
-    const grp = new THREE.Group();
-    for (let i = 0; i < 4; i++) {
-      const tier = new THREE.Mesh(new THREE.BoxGeometry(len, 2.2 + i * 2.4, 3.2), [concrete, concrete, standMat(len / 12), concrete, concrete, standMat(len / 12)]);
-      tier.position.set(0, (2.2 + i * 2.4) / 2, i * 3.2);
-      tier.castShadow = tier.receiveShadow = true; grp.add(tier);
-    }
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(len + 2, .5, 9), roofMat);
-    roof.position.set(0, 13.5, 6.5); roof.castShadow = true; grp.add(roof);
-    if (posts) for (let x = -len / 2; x <= len / 2 + .01; x += len / 4) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(.18, .18, 13.5), concrete); post.position.set(x, 6.75, 11.6); grp.add(post);
-    }
-    place(grp); scene.add(grp);
+    [bodies, heads].forEach((im) => {
+      im.count = n;
+      im.geometry = im.geometry.clone();
+      im.geometry.setAttribute('aPhase', new THREE.InstancedBufferAttribute(phase, 1));
+      im.geometry.setAttribute('aWave', new THREE.InstancedBufferAttribute(wave, 1));
+      im.receiveShadow = true; grp.add(im);
+    });
+    seats.receiveShadow = true; grp.add(seats);
+    scene.add(grp);
   }
 
   // ---------- scrolling LED boards
@@ -114,9 +158,9 @@ async function init() {
     const pitch = new THREE.Mesh(new THREE.PlaneGeometry(PW + 3, PH + 3), new THREE.MeshStandardMaterial({ map: pt, roughness: .95 }));
     pitch.rotation.x = -Math.PI / 2; pitch.receiveShadow = true; scene.add(pitch);
     ground(0x2f8f3d);
-    stand(PW + 6, (g) => { g.position.set(0, 0, -(PH / 2 + 5)); g.rotation.y = Math.PI; });
-    stand(PH + 4, (g) => { g.position.set(-(PW / 2 + 5), 0, 0); g.rotation.y = -Math.PI / 2; });
-    stand(PH + 4, (g) => { g.position.set(PW / 2 + 5, 0, 0); g.rotation.y = Math.PI / 2; });
+    stand(PW + 6, (g) => { g.position.set(0, 0, -(PH / 2 + 4.2)); g.rotation.y = Math.PI; });
+    stand(PH + 4, (g) => { g.position.set(-(PW / 2 + 4.2), 0, 0); g.rotation.y = -Math.PI / 2; });
+    stand(PH + 4, (g) => { g.position.set(PW / 2 + 4.2, 0, 0); g.rotation.y = Math.PI / 2; });
     board(PW - 4, 0, -(PH / 2 + 1.9), 0);
     board(PH - 6, -(PW / 2 + 2.6), 0, Math.PI / 2);
     board(PH - 6, PW / 2 + 2.6, 0, -Math.PI / 2);
@@ -352,17 +396,17 @@ async function init() {
         wheels.push(add(geo, tyre, x, y, z));
       });
       g.scale.setScalar(.78); scene.add(g);
-      return { g, wheels, u0: k * .09, speed: .052 - k * .0016, lane: [-1.5, .9, -.4, 1.7][k] };
+      return { g, wheels, u0: k * .07, speed: .13 - k * .0035, lane: [-1.5, .9, -.4, 1.7][k] };
     });
     const pos = new THREE.Vector3(), ahead = new THREE.Vector3(), nrm = new THREE.Vector3();
     updaters.push((t) => cars.forEach((c) => {
-      const u = (c.u0 + t * c.speed + 10) % 1, u2 = (u + .004) % 1;
+      const u = (c.u0 + t * c.speed + 10) % 1, u2 = (u + .003) % 1;
       curve.getPointAt(u, pos); curve.getPointAt(u2, ahead);
       nrm.set(-(ahead.z - pos.z), 0, ahead.x - pos.x).normalize();
       const lane = c.lane + Math.sin(t * .7 + c.u0 * 20) * .5;
       pos.addScaledVector(nrm, lane); ahead.addScaledVector(nrm, lane);
       c.g.position.copy(pos); c.g.lookAt(ahead);
-      c.wheels.forEach((w) => { w.rotation.x = t * 30; });
+      c.wheels.forEach((w) => { w.rotation.x = t * 75; });
     }));
     return {
       cards: { wide: [[20, 1]], narrow: [[1, 15]] },
@@ -441,6 +485,7 @@ async function init() {
   const clock = new THREE.Clock();
   function frame() {
     const t = clock.getElapsedTime();
+    uTime.value = t;
     camera.position.set(base.x + Math.sin(t * .12) * 2 + mx * 5, base.y + my * -2.5, base.z + Math.cos(t * .12) * 1.5);
     camera.lookAt(look);
     cardObjs.forEach((o) => {
