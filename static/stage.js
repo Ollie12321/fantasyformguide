@@ -176,6 +176,82 @@ async function init() {
   // real-metre helpers for line drawing: s = pixels per metre, margin 3 m
   const line = (g, x1, y1, x2, y2) => { g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); };
 
+  // ======================================================== PLAYERS
+  // Movement comes from Yuka (game AI library): every player is a Yuka Vehicle with
+  // arrive, pursuit and separation steering. The figures are jointed models posed from that velocity.
+  let YUKA = null;
+  if (SCENE !== 'f1') { try { YUKA = await import('https://cdn.jsdelivr.net/npm/yuka@0.7.8/build/yuka.module.js'); } catch (e) { console.warn('yuka', e); } }
+  const em = YUKA ? new YUKA.EntityManager() : null;
+  const PS = .82;
+  const matC = {}, mc = (c) => matC[c] || (matC[c] = new THREE.MeshStandardMaterial({ color: c, roughness: .72 }));
+  const PG = {
+    torso: new THREE.BoxGeometry(.5, .6, .28),
+    pelvis: new THREE.BoxGeometry(.46, .2, .26),
+    head: new THREE.SphereGeometry(.16, 14, 10),
+    hair: new THREE.SphereGeometry(.17, 14, 8, 0, Math.PI * 2, 0, Math.PI * .5),
+    sleeve: new THREE.BoxGeometry(.15, .24, .15).translate(0, -.1, 0),
+    fore: new THREE.BoxGeometry(.11, .36, .11).translate(0, -.38, 0),
+    thigh: new THREE.BoxGeometry(.19, .36, .2).translate(0, -.16, 0),
+    shin: new THREE.BoxGeometry(.15, .46, .15).translate(0, -.55, 0),
+    boot: new THREE.BoxGeometry(.16, .1, .3).translate(0, -.8, .06),
+  };
+  const hairs = ['#2b1d12', '#4a3020', '#111111', '#7a5230', '#d9b26a', '#1a1a1a', '#5a3a22'];
+  const P = (p) => p.v.position;
+  const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+  function player(kit, x, z, team) {
+    const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
+    const add = (geo, c, par, sh) => { const m = new THREE.Mesh(geo, mc(c)); m.castShadow = sh === 2 || (!!sh && !small); par.add(m); return m; };
+    add(PG.torso, kit.shirt, body, 2).position.y = 1.14;
+    add(PG.pelvis, kit.shorts, body).position.y = .86;
+    add(PG.head, kit.skin, body, 1).position.y = 1.62;
+    add(PG.hair, kit.hair, body).position.set(0, 1.635, -.012);
+    const limb = (px, py) => { const g = new THREE.Group(); g.position.set(px, py, 0); body.add(g); return g; };
+    const arms = [-.32, .32].map((px) => { const g = limb(px, 1.4); add(PG.sleeve, kit.shirt, g); add(PG.fore, kit.skin, g); return g; });
+    const legs = [-.12, .12].map((px) => { const g = limb(px, .84); add(PG.thigh, kit.shorts, g, 1); add(PG.shin, kit.socks, g, 1); add(PG.boot, '#15191a', g); return g; });
+    root.scale.setScalar(PS); scene.add(root);
+    const v = new YUKA.Vehicle();
+    v.position.set(x, 0, z); v.maxSpeed = 4.3; v.maxForce = 26; v.updateOrientation = false; v.boundingRadius = .45;
+    v.updateNeighborhood = true; v.neighborhoodRadius = 1.5;
+    const arrive = new YUKA.ArriveBehavior(new YUKA.Vector3(x, 0, z), .5, .12);
+    const sep = new YUKA.SeparationBehavior(); sep.weight = 1.5;
+    const pursue = new YUKA.PursuitBehavior(null, .45); pursue.active = false;
+    v.steering.add(arrive); v.steering.add(sep); v.steering.add(pursue);
+    em.add(v);
+    return { root, body, arms, legs, v, arrive, pursue, sep, team, yaw: team ? -Math.PI / 2 : Math.PI / 2, ph: rnd() * 6,
+      down: 0, downT: 0, upAt: 0, stun: 0, kick: -9, throwT: -9, hold: 0, next: 0, dive: 0, diveS: 0, cheer: false, bind: 0,
+      broke: 0, passAt: 0, spot: null, force: false, base: 4.3 };
+  }
+  const setT = (p, x, z) => { p.arrive.target.set(x, 0, z); };
+  const chase = (p, q) => { p.pursue.evader = q ? q.v : null; p.pursue.active = !!q; p.arrive.active = !q; p.sep.active = !q; };
+  function pose(p, dt, look, now) {
+    const vel = p.v.velocity, sp = Math.hypot(vel.x, vel.z);
+    if (p.dive < now && p.down < .5) {
+      const want = sp > .4 ? Math.atan2(vel.x, vel.z) : Math.atan2(look.x - P(p).x, look.z - P(p).z);
+      let dy = want - p.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); p.yaw += dy * Math.min(1, dt * 9);
+    }
+    p.ph += dt * (2 + sp * 2.3);
+    const amp = p.down > .05 ? 0 : Math.min(1, sp / 3.6) * .9, s = Math.sin(p.ph);
+    p.legs[0].rotation.x = s * amp; p.legs[1].rotation.x = -s * amp;
+    p.arms[0].rotation.x = -s * amp * .8; p.arms[1].rotation.x = s * amp * .8;
+    p.arms[0].rotation.z = -.08; p.arms[1].rotation.z = .08;
+    const k = now - p.kick; if (k >= 0 && k < .35) p.legs[1].rotation.x = -1.5 * Math.sin(k / .35 * Math.PI);
+    const th = now - p.throwT; if (th >= 0 && th < .3) { p.arms[0].rotation.x = p.arms[1].rotation.x = -1.3 * Math.sin(th / .3 * Math.PI); }
+    let y = Math.abs(Math.sin(p.ph)) * .06 * amp;
+    if (p.cheer) {
+      y = Math.abs(Math.sin(now * 7 + p.ph)) * .42;
+      p.arms[0].rotation.x = p.arms[1].rotation.x = -2.8 + Math.sin(now * 9 + p.ph) * .25; p.arms[0].rotation.z = -.35; p.arms[1].rotation.z = .35;
+    }
+    p.down += (p.downT - p.down) * Math.min(1, dt * 7);
+    p.bindS = (p.bindS || 0) + (p.bind - (p.bindS || 0)) * Math.min(1, dt * 6);
+    const bind = p.bindS * (1 - p.down);
+    if (bind > .05) { p.arms[0].rotation.x = p.arms[1].rotation.x = -1.5 * bind; }
+    p.body.rotation.x = p.down * Math.PI / 2 * .97 + bind * .8;
+    p.body.position.y = p.down * .16;
+    p.body.rotation.z += ((p.dive > now ? p.diveS : 0) - p.body.rotation.z) * Math.min(1, dt * 12);
+    y += Math.abs(p.body.rotation.z) * .2;
+    p.root.position.set(P(p).x, y, P(p).z); p.root.rotation.y = p.yaw;
+  }
+
   // ======================================================== FOOTBALL
   function football() {
     const PW = 52.5, PH = 34;
@@ -223,25 +299,220 @@ async function init() {
     const ballGeo = new THREE.IcosahedronGeometry(.9, 4);
     const ico = new THREE.IcosahedronGeometry(1, 0).attributes.position;
     const dirs = []; for (let i = 0; i < ico.count; i++) { const v = new THREE.Vector3().fromBufferAttribute(ico, i).normalize(); if (!dirs.some((d) => d.distanceTo(v) < 1e-3)) dirs.push(v); }
-    const bp = ballGeo.attributes.position, colors = [], cen = new THREE.Vector3(), va = new THREE.Vector3();
-    for (let f = 0; f < bp.count; f += 3) {
-      cen.set(0, 0, 0); for (let k = 0; k < 3; k++) cen.add(va.fromBufferAttribute(bp, f + k)); cen.normalize();
+    const bpos = ballGeo.attributes.position, colors = [], cen = new THREE.Vector3(), va = new THREE.Vector3();
+    for (let f = 0; f < bpos.count; f += 3) {
+      cen.set(0, 0, 0); for (let k = 0; k < 3; k++) cen.add(va.fromBufferAttribute(bpos, f + k)); cen.normalize();
       const c = dirs.some((d) => d.dot(cen) > 0.935) ? 0.06 : 0.96;
       for (let k = 0; k < 9; k++) colors.push(c);
     }
     ballGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     const ball = new THREE.Mesh(ballGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .38 }));
     ball.castShadow = true; scene.add(ball);
-    const shadow = blob(.95);
-    updaters.push((t) => {
-      const b = Math.abs(Math.sin(t * 2.2)), bx = 10 + Math.sin(t * .5) * 3, bz = 1 + Math.cos(t * .5) * 2;
-      ball.position.set(bx, .9 + b * 2.6, bz); ball.rotation.x = t * 3; ball.rotation.z = t * 1.7;
-      shadow.position.set(bx, .02, bz); const ss = 1 - b * .45; shadow.scale.set(ss, ss, ss); shadow.material.opacity = .26 - b * .14;
-    });
-    return {
+    const out = {
       cards: { wide: [[12, 3], [18.2, -1], [24.4, 3]], narrow: [[-4.25, 5], [0, 4], [4.25, 5]] },
       cam: { wide: [[-3, 15, 38], [9, 3.5, -1]], narrow: [[0, 20, 36], [0, 9, -20]] },
     };
+    const R = .26; ball.scale.setScalar(R / .9);
+    const bsh = blob(R * 1.3);
+    const bp = new THREE.Vector3(0, R, 0), bv = new THREE.Vector3(), axis = new THREE.Vector3();
+    const roll = (dx, dz, k) => { const s = Math.hypot(dx, dz); if (s < 1e-4) return; axis.set(dz / s, 0, -dx / s); ball.rotateOnWorldAxis(axis, s * k / R); };
+    const syncBall = () => { ball.position.copy(bp); bsh.position.set(bp.x, .02, bp.z); const ss = 1 / (1 + Math.max(0, bp.y - R) * .35); bsh.scale.setScalar(ss); bsh.material.opacity = .28 * ss; };
+    out.ballX = () => bp.x; out.follow = { at: 10, k: .75, min: -26, max: 8 };
+    if (!em) { syncBall(); return out; }
+
+    // ---------- the match: Yuka steers all 22 players; a small rule set (pass, dribble, tackle, shoot, save) plays the game
+    const HX = PW / 2, HZ = PH / 2, GW = 1.83, BAR = 2.44, GRAV = 13;
+    const cl = (v, a, b) => Math.max(a, Math.min(b, v));
+    const KIT = [{ shirt: '#0fa356', shorts: '#ffffff', socks: '#0fa356' }, { shirt: '#ff5a1f', shorts: '#13243d', socks: '#ff5a1f' }], GKC = ['#ffd23f', '#8fd3ff'];
+    const F = [[-24.5, 0], [-17, -11], [-18, -4], [-18, 4], [-17, 11], [-7, -12], [-8, -4], [-8, 4], [-7, 12], [2, -4], [2, 4]];
+    const koPos = (p) => (p.i === 10 ? [p.d * -.7, p.d * 1.1] : [p.d * Math.min(p.F[0], -1.8), p.d * p.F[1]]);
+    const teams = [0, 1].map((tm) => F.map((f, i) => {
+      const kit = { ...KIT[tm], skin: pick(skins), hair: pick(hairs) };
+      if (!i) kit.shirt = kit.socks = GKC[tm];
+      const p = player(kit, 0, 0, tm);
+      Object.assign(p, { d: tm ? -1 : 1, i, F: f, gk: !i }); p.base = i ? 4.2 + rnd() * .5 : 4.4;
+      const [x, z] = koPos(p); p.v.position.set(x, 0, z); setT(p, x, z); return p;
+    }));
+    const all = teams.flat();
+    let now = 0, last = 0, owner = null, poss = 0, lastTeam = 0, passer = null, passT = 0, recv = null, recvT = 0, shot = null;
+    let state = 'play', stT = 0, scorers = 0, scorer = null, tackleCD = 0;
+    const near = (list, x, z, skip) => {
+      let b = null, bd = 1e9;
+      for (const p of list) { if (p === skip || p.stun > now) continue; const q = (P(p).x - x) ** 2 + (P(p).z - z) ** 2; if (q < bd) { bd = q; b = p; } }
+      return b;
+    };
+    const give = (p, hold, spot) => { owner = p; poss = lastTeam = p.team; p.hold = now + hold; p.next = now + hold + .2 + rnd() * .5; p.spot = spot || null; recv = null; shot = null; };
+    const kickoff = (tm) => { bp.set(0, R, 0); bv.set(0, 0, 0); const k = teams[tm][10]; give(k, .6, { x: 0, z: 0 }); k.force = true; state = 'play'; };
+    kickoff(0);
+
+    function strike(p, tx, tz, lob) {
+      const dx = tx - bp.x, dz = tz - bp.z, dd = Math.hypot(dx, dz) || 1;
+      let sp, vy;
+      if (lob) { const T = .75 + dd * .022; sp = dd / T * .9; vy = .5 * GRAV * T; } else { sp = .85 * dd + 3.2; vy = .5; }
+      bv.set(dx / dd * sp, vy, dz / dd * sp);
+      owner = null; passer = p; passT = now + .3; lastTeam = p.team; p.kick = now; p.force = false; p.spot = null;
+    }
+    function pass(p) {
+      const me = P(p); let best = null, bs = -1e9;
+      for (const m of teams[p.team]) {
+        if (m === p) continue;
+        const mp = P(m), dx = mp.x - me.x, dd = Math.hypot(dx, mp.z - me.z);
+        if (dd < 4 || dd > 30) continue;
+        let opp = 1e9; for (const o of teams[1 - p.team]) opp = Math.min(opp, flat(P(o), mp));
+        const s = dx * p.d * .5 + Math.min(opp, 6) * 1.3 - Math.abs(dd - 12) * .2 + rnd() * 3 - (m.gk ? 9 : 0);
+        if (s > bs) { bs = s; best = m; }
+      }
+      if (!best) return false;
+      const bpv = best.v.velocity, tx = cl(P(best).x + bpv.x * .6, -HX + 1, HX - 1), tz = cl(P(best).z + bpv.z * .6, -HZ + 1, HZ - 1);
+      strike(p, tx, tz, Math.hypot(tx - me.x, tz - me.z) > 17 || p.gk);
+      recv = best; recvT = now + 2.5; return true;
+    }
+    function shoot(p) {
+      const miss = rnd() < .25, gz = miss ? (rnd() < .5 ? -1 : 1) * (2.2 + rnd() * 2) : (rnd() - .5) * 3.3, gy = .35 + rnd() * (miss ? 2.6 : 1.8);
+      const gx = p.d * (HX + .3), dx = gx - bp.x, dz = gz - bp.z, dd = Math.hypot(dx, dz), sp = 18 + rnd() * 5, T = dd / sp;
+      bv.set(dx / dd * sp, (gy - bp.y + .5 * GRAV * T * T) / T, dz / dd * sp);
+      owner = null; passer = p; passT = now + .3; lastTeam = p.team; p.kick = now; recv = null;
+      shot = { team: p.team, t: now, done: false, dove: false };
+    }
+    function dead() { // ball out of play: throw-in, corner or goal kick
+      const sx = Math.sign(bp.x) || 1, sz = Math.sign(bp.z) || 1;
+      bv.set(0, 0, 0);
+      if (Math.abs(bp.z) > HZ + R) {
+        const x = cl(bp.x, -HX + 1, HX - 1), z = sz * (HZ - .3), p = near(teams[1 - lastTeam].filter((q) => !q.gk), x, z);
+        bp.set(x, R, z); give(p, .9, { x, z }); p.force = true; return;
+      }
+      const def = sx > 0 ? 1 : 0;
+      if (lastTeam === def) { const x = sx * (HX - .5), z = sz * (HZ - .5), p = near(teams[1 - def].filter((q) => !q.gk), x, z); bp.set(x, R, z); give(p, 1, { x, z }); p.force = true; }
+      else { const k = teams[def][0], x = sx * (HX - 3); bp.set(x, R, 0); give(k, 1, { x, z: 0 }); k.force = true; }
+    }
+
+    updaters.push((t) => {
+      const dt = Math.min(.05, t - last); last = t; now = t;
+      for (const p of all) { chase(p, null); p.cheer = false; p.v.maxSpeed = p.stun > now ? .8 : p.base; }
+
+      if (state === 'goal') {
+        const k = now - stT, sc = teams[scorers];
+        for (const p of all) p.v.maxSpeed = 3.4;
+        if (k < 2.6) {
+          setT(scorer, scorer.d * (HX - 3), Math.sign(P(scorer).z || 1) * (HZ - 3)); scorer.v.maxSpeed = 4.6; scorer.cheer = k > .2;
+          for (const p of sc) if (p !== scorer && !p.gk) { setT(p, P(scorer).x - p.d * 1.2, P(scorer).z + ((p.i % 5) - 2) * .9); p.cheer = flat(P(p), P(scorer)) < 4; }
+          for (const p of teams[1 - scorers]) { const [x, z] = koPos(p); setT(p, x, z); p.v.maxSpeed = 1.8; }
+          setT(sc[0], ...koPos(sc[0]));
+        } else for (const p of all) setT(p, ...koPos(p));
+        if (k > 5.6) kickoff(1 - scorers);
+      } else {
+        // shape: each side's 4-4-2 slides with the ball, pushes up with it and drops off without it
+        for (const tm of [0, 1]) {
+          const d = tm ? -1 : 1, att = poss === tm, shift = cl(bp.x * d * .6, -9, 13) + (att ? 4 : -1.5);
+          for (const p of teams[tm]) {
+            if (p.gk) {
+              let kz = cl(bp.z * .22, -1.6, 1.6);
+              if (shot && shot.team !== tm && !shot.done && now - shot.t > .16 && Math.abs(bv.x) > .1) {
+                const tc = (P(p).x - bp.x) / bv.x;
+                if (tc > 0) {
+                  kz = cl(bp.z + bv.z * tc, -2.4, 2.4); p.v.maxSpeed = 4.8;
+                  const dz = kz - P(p).z;
+                  if (!shot.dove && tc < .42 && Math.abs(dz) > .55) { shot.dove = true; p.dive = now + .9; p.diveS = 1.35 * Math.sign(dz * Math.sin(p.yaw) || 1); }
+                }
+              }
+              setT(p, -d * (HX - 1.1), kz);
+              continue;
+            }
+            setT(p, d * cl(p.F[0] + shift, -21, HX - 4), d * cl(p.F[1] * (att ? 1.15 : .8) + bp.z * d * .35, -HZ + 1.5, HZ - 1.5));
+          }
+        }
+        if (owner) {
+          const o = owner, me = P(o); o.sep.active = false;
+          if (o.spot) {
+            setT(o, o.spot.x - o.d * .45, o.spot.z);
+            if (now > o.hold && Math.hypot(me.x - o.spot.x, me.z - o.spot.z) < 1.1) { o.spot = null; if (!pass(o)) o.next = now + .2; }
+          } else if (now > o.hold) {
+            const gx = o.d * HX; let dx = gx - me.x, dz = cl(me.z * .5, -5, 5) - me.z; const dd = Math.hypot(dx, dz) || 1; dx /= dd; dz /= dd;
+            const c = near(teams[1 - o.team], me.x, me.z), cd = c ? flat(P(c), me) : 99;
+            if (cd < 4) { dx += (me.x - P(c).x) / cd * (4 - cd) * .3; dz += (me.z - P(c).z) / cd * (4 - cd) * .3; }
+            setT(o, cl(me.x + dx * 3, -HX + .8, HX - .8), cl(me.z + dz * 3, -HZ + .8, HZ - .8)); o.v.maxSpeed = o.gk ? 2 : 3.7;
+            if (now > o.next) {
+              const dg = Math.hypot(gx - me.x, me.z);
+              if (o.force || o.gk) { if (!pass(o)) o.next = now + .3; }
+              else if (dg < 9 || (dg < 17 && rnd() < .5)) shoot(o);
+              else if (cd < 2.6 || rnd() < .5) { if (!pass(o)) o.next = now + .4; }
+              else o.next = now + .45 + rnd() * .6;
+            }
+          } else setT(o, me.x, me.z);
+        }
+        if (owner && !owner.spot && now > owner.hold && !owner.gk) {
+          // the nearest defender presses (Yuka pursuit), the next one covers
+          const o = owner, opp = teams[1 - o.team].filter((q) => !q.gk), pr = near(opp, P(o).x, P(o).z);
+          if (pr) {
+            chase(pr, o); pr.v.maxSpeed = pr.base + .3;
+            const cv = near(opp, P(o).x, P(o).z, pr); if (cv) setT(cv, P(o).x - o.d * 3, P(o).z * .8);
+            if (now > tackleCD && flat(P(pr), P(o)) < .9) {
+              tackleCD = now + .5;
+              if (rnd() < .4) {
+                const a = Math.atan2(P(o).z - P(pr).z, P(o).x - P(pr).x) + (rnd() - .5) * 1.6, s = 3 + rnd() * 3;
+                bv.set(Math.cos(a) * s, 1.2, Math.sin(a) * s);
+                o.stun = now + .8; owner = null; passer = pr; passT = now + .25; lastTeam = pr.team; pr.kick = now;
+              }
+            }
+          }
+        }
+        if (!owner) {
+          // loose ball: the nearest player on each side goes for it, plus whoever it was passed to
+          const px = bp.x + bv.x * .35, pz = bp.z + bv.z * .35, live = shot && !shot.done;
+          for (const tm of [0, 1]) {
+            const inBox = Math.abs(bp.x - (tm ? HX : -HX)) < 8 && Math.abs(bp.z) < 10;
+            const c = near(teams[tm].filter((q) => !q.gk || (inBox && !live)), px, pz, now < passT ? passer : null);
+            if (c) { setT(c, cl(px, -HX - 1, HX + 1), cl(pz, -HZ - 1, HZ + 1)); c.v.maxSpeed = c.base + .3; }
+          }
+          if (recv && now < recvT) { setT(recv, px, pz); recv.sep.active = false; }
+        }
+      }
+
+      em.update(dt);
+      for (const p of all) { const q = P(p); q.x = cl(q.x, -HX - 3, HX + 3); q.z = cl(q.z, -HZ - 2.5, HZ + 2.5); q.y = 0; }
+
+      // ---------- ball
+      if (owner) {
+        const o = owner;
+        if (o.spot) bp.set(o.spot.x, R, o.spot.z);
+        else if (o.gk) bp.set(P(o).x + Math.sin(o.yaw) * .35, .78, P(o).z + Math.cos(o.yaw) * .35);
+        else { const nx = P(o).x + Math.sin(o.yaw) * .5, nz = P(o).z + Math.cos(o.yaw) * .5; roll(nx - bp.x, nz - bp.z, 1); bp.set(nx, R, nz); }
+        bv.set(0, 0, 0);
+      } else {
+        const px = bp.x;
+        bv.y -= GRAV * dt; bp.addScaledVector(bv, dt);
+        if (bp.y < R) { bp.y = R; bv.y = bv.y < -1.5 ? -bv.y * .45 : 0; }
+        if (bp.y <= R + .001) { const f = Math.exp(-.9 * dt); bv.x *= f; bv.z *= f; }
+        roll(bv.x, bv.z, dt);
+        if (shot && !shot.done) {
+          const k = teams[1 - shot.team][0], kx = P(k).x;
+          if ((px - kx) * (bp.x - kx) <= 0) {
+            shot.done = true;
+            if (Math.abs(bp.z - P(k).z) < (k.dive > now ? 1.5 : .9) && bp.y < 2.7 && rnd() < .8) {
+              if (rnd() < .45 && bp.y < 1.8) { give(k, 1.1); k.force = true; }
+              else { bv.set(-bv.x * .3, 3.5, (rnd() - .5) * 9); lastTeam = k.team; passer = k; passT = now + .3; }
+            }
+          }
+        }
+        if (state === 'play' && !owner) {
+          if (Math.abs(bp.x) > HX + R && Math.abs(bp.z) < GW && bp.y < BAR) {
+            state = 'goal'; stT = now; scorers = bp.x > 0 ? 0 : 1; scorer = passer && passer.team === scorers && !passer.gk ? passer : teams[scorers][10]; shot = null;
+          } else if (Math.abs(bp.x) > HX + R || Math.abs(bp.z) > HZ + R) dead();
+          else {
+            for (const p of all) {
+              if (p.stun > now || (p === passer && now < passT)) continue;
+              if (bp.y < (p.gk ? 2.2 : 1) && Math.hypot(P(p).x - bp.x, P(p).z - bp.z) < (p.gk ? 1 : .62)) {
+                give(p, p.gk ? 1 : 0); if (p.gk) p.force = true; p.next = now + (p.gk ? 1.2 : .2 + rnd() * .5); break;
+              }
+            }
+          }
+        }
+        if (state === 'goal' && Math.abs(bp.x) > HX + 1.1) { bp.x = Math.sign(bp.x) * (HX + 1.1); bv.x = 0; bv.z *= .5; }
+      }
+      for (const p of all) pose(p, dt, bp, now);
+      syncBall();
+    });
+    return out;
   }
 
   // ======================================================== RUGBY
@@ -267,7 +538,7 @@ async function init() {
       const bar = new THREE.Mesh(new THREE.CylinderGeometry(.08, .08, 5.6, 12), white); bar.rotation.x = Math.PI / 2; bar.position.y = 1.5; bar.castShadow = true; g.add(bar);
       g.position.set(d * 25, 0, 0); scene.add(g);
     });
-    // rugby ball: a conversion kick sailing through the posts
+    // rugby ball
     const ballTex = tex(512, 256, (g, w, h) => {
       g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h);
       g.fillStyle = '#0fa356'; g.fillRect(w * .18, 0, w * .06, h); g.fillRect(w * .76, 0, w * .06, h);
@@ -277,23 +548,186 @@ async function init() {
     const ballGeo = new THREE.SphereGeometry(.6, 32, 20); ballGeo.rotateZ(Math.PI / 2); ballGeo.scale(1.55, 1, 1);
     const ball = new THREE.Mesh(ballGeo, new THREE.MeshStandardMaterial({ map: ballTex, roughness: .5 }));
     ball.castShadow = true; scene.add(ball);
-    const tee = new THREE.Mesh(new THREE.CylinderGeometry(.18, .32, .3, 12), new THREE.MeshStandardMaterial({ color: 0xff5a1f, roughness: .6 }));
-    const A = new THREE.Vector3(12, .62, 5), B = new THREE.Vector3(31, 2.4, -.4);
-    tee.position.set(A.x, .15, A.z); tee.castShadow = true; scene.add(tee);
-    const shadow = blob(.8);
-    const P = 4.2, FLY = 2.6;
-    updaters.push((t) => {
-      const k = t % P;
-      if (k < P - FLY) { ball.position.copy(A); ball.rotation.set(0, .5, -1.15); shadow.position.set(A.x, .02, A.z); shadow.scale.setScalar(1); shadow.material.opacity = .25; return; }
-      const s = (k - (P - FLY)) / FLY;
-      ball.position.lerpVectors(A, B, s); ball.position.y += 24 * s * (1 - s);
-      ball.rotation.set(0, .5, -1.15 - s * 14);
-      shadow.position.set(ball.position.x, .02, ball.position.z); const sc = 1 - Math.min(.7, ball.position.y / 12); shadow.scale.setScalar(sc); shadow.material.opacity = .25 * sc;
-    });
-    return {
+    const tee = new THREE.Mesh(new THREE.CylinderGeometry(.09, .16, .15, 12), new THREE.MeshStandardMaterial({ color: 0xff5a1f, roughness: .6 }));
+    tee.castShadow = true; tee.visible = false; scene.add(tee);
+    const out = {
       cards: { wide: [[17.5, -4]], narrow: [[0, 2]] },
       cam: { wide: [[-1, 12.5, 33], [12, 4, -2]], narrow: [[0, 22, 40], [0, 9, -20]] },
     };
+    const BS = .26, BR = .6 * BS; ball.scale.setScalar(BS);
+    const shadow = blob(.32);
+    const bp = new THREE.Vector3(0, BR, 0);
+    const syncBall = () => { ball.position.copy(bp); shadow.position.set(bp.x, .02, bp.z); const sc = 1 / (1 + Math.max(0, bp.y - BR) * .4); shadow.scale.setScalar(sc); shadow.material.opacity = .26 * sc; };
+    out.ballX = () => bp.x; out.follow = { at: 23, k: 1, min: -44, max: 3 };
+    if (!em) { ball.rotation.set(0, .5, -1.15); syncBall(); return out; }
+
+    // ---------- the match: 15 v 15, Yuka steers everyone; carries, passes, tackles, rucks, tries and conversions
+    const HX = 25, DEAD = 29.5, HZ = 17.5;
+    const KIT = [{ shirt: '#0fa356', shorts: '#ffffff', socks: '#0fa356' }, { shirt: '#1d3557', shorts: '#1d3557', socks: '#e63946' }];
+    const FW = [[2, -1.6], [2.4, -3], [3.2, -4.4], [2.2, 1.8], [3, 3.2], [3.8, 4.6], [4.6, -.8], [5, 1.2]]; // forward pods: [behind, across]
+    const BL = [9, 12, 13, 10, 11, 14]; // the back line, inside to out
+    const clZ = (z, m = 16) => Math.max(-m, Math.min(m, z)), clX = (x) => Math.max(-DEAD + 1, Math.min(DEAD - 1, x));
+    const teams = [0, 1].map((tm) => Array.from({ length: 15 }, (_, i) => {
+      const p = player({ ...KIT[tm], skin: pick(skins), hair: pick(hairs) }, 0, 0, tm);
+      Object.assign(p, { i, d: tm ? -1 : 1 }); p.base = i < 8 ? 4.1 + rnd() * .3 : 4.5 + rnd() * .4;
+      const x = tm ? 7 + (i % 3) * 1.6 : -1 - (i % 4) * 1.4, z = (i - 7) * (tm ? 2.3 : 1.9);
+      p.v.position.set(x, 0, z); setT(p, x, z); return p;
+    }));
+    const all = teams.flat(), busy = new Set();
+    let now = 0, last = 0, atk = 0, car = teams[0][9], st = 'run', stT = 0, side = 1, tackler = null, tacklerT = 0, ruckers = [];
+    let pTo = null, pDur = .4, tryZ = 0, kicker = null, kicked = false, kickT = 0, good = true, sPost = .6, aimZ = 0;
+    car.v.position.set(2, 0, 2); car.passAt = 1.2;
+    const ruck = new THREE.Vector3(), pf = new THREE.Vector3(), tryBall = new THREE.Vector3(), teeP = new THREE.Vector3(), kTo = new THREE.Vector3(), hv = new THREE.Vector3();
+    const hands = (p) => hv.set(P(p).x + Math.sin(p.yaw) * .28, .78, P(p).z + Math.cos(p.yaw) * .28);
+    const nearestN = (list, n, x, z) => list.filter((p) => !p.downT).sort((a, b) => ((P(a).x - x) ** 2 + (P(a).z - z) ** 2) - ((P(b).x - x) ** 2 + (P(b).z - z) ** 2)).slice(0, n);
+
+    updaters.push((t) => {
+      const dt = Math.min(.05, t - last); last = t; now = t;
+      const A = teams[atk], D = teams[1 - atk], d = atk ? -1 : 1;
+      busy.clear();
+      for (const p of all) {
+        chase(p, null); p.cheer = false; p.bind = 0;
+        if (p.upAt && now > p.upAt) { p.downT = 0; p.upAt = 0; }
+        p.v.maxSpeed = p.downT ? 0 : p.stun > now ? 1 : p.base;
+        if (p.downT) { p.v.velocity.set(0, 0, 0); busy.add(p); setT(p, P(p).x, P(p).z); }
+      }
+      // attacking shape: scrum-half at the base, forward pods either side, the backs in a deep diagonal on the open side
+      const attack = (cx, cz) => {
+        let k = 0;
+        for (const i of BL) { const p = A[i]; if (busy.has(p)) continue; k++; setT(p, clX(cx - d * (1.2 + k * 1.25)), clZ(cz + side * (k * 2.7 + .6))); }
+        if (!busy.has(A[8])) setT(A[8], clX(cx - d * 1.5), clZ(cz - side * .5));
+        FW.forEach(([b, l], i) => { if (!busy.has(A[i])) setT(A[i], clX(cx - d * b), clZ(cz + l * side)); });
+      };
+      // defensive line across the pitch in front of the ball, fullback deep
+      const defend = (cx, cz, gap) => {
+        const lx = d * Math.min(HX + 1, cx * d + gap);
+        const free = D.filter((p) => !busy.has(p) && p.i !== 14).sort((a, b) => P(a).z - P(b).z), n = free.length;
+        free.forEach((p, k) => setT(p, lx, clZ(cz * .5 + (k - (n - 1) / 2) * 2.4, 16.5)));
+        if (!busy.has(D[14])) setT(D[14], d * Math.min(HX + 1, cx * d + 11), cz * .4);
+      };
+
+      if (st === 'run') {
+        const cp = P(car); busy.add(car);
+        let nb = null, nd = 1e9;
+        for (const o of D) { if (o.downT || o.stun > now) continue; const q = flat(P(o), cp); if (q < nd) { nd = q; nb = o; } }
+        if (!tackler || tackler.downT || tackler.stun > now || now > tacklerT) { tackler = nb; tacklerT = now + .5; }
+        setT(car, cp.x + d * 7, clZ(cp.z * .85 + (nb && nd < 3 ? (P(nb).z < cp.z ? 1.2 : -1.2) : 0), 14));
+        car.sep.active = false;
+        car.v.maxSpeed = car.broke > now ? 5.5 : car.base + .2;
+        if (tackler) { busy.add(tackler); chase(tackler, car); tackler.v.maxSpeed = 5; }
+        attack(cp.x, cp.z); defend(cp.x, cp.z, 3.2);
+        if (d * cp.x > HX + .9) { st = 'try'; stT = now; car.downT = 1; car.upAt = now + 1.8; tryZ = cp.z; tryBall.set(cp.x + d * .9, BR, cp.z); }
+        else if (tackler && car.broke < now && flat(P(tackler), cp) < 1) {
+          if (rnd() < .58) { st = 'tackle'; stT = now; car.downT = 1; tackler.downT = 1; ruck.set(cp.x, 0, cp.z); }
+          else { car.broke = now + 1.3; tackler.downT = 1; tackler.upAt = now + 1; tackler.stun = now + 1.4; tackler = null; }
+        } else if (now > car.passAt && Math.abs(cp.z) < 12.5) {
+          let r = null, rd = 1e9;
+          for (const p of A) {
+            if (p === car || p.i < 8 || p.downT) continue;
+            const q = flat(P(p), cp);
+            if (d * (P(p).x - cp.x) < -.4 && side * (P(p).z - cp.z) > .6 && q < 10 && q < rd) { rd = q; r = p; }
+          }
+          if (r) { st = 'pass'; stT = now; pf.copy(bp); pTo = r; pDur = .2 + rd * .06; car.throwT = now; } else car.passAt = now + .4;
+        }
+      } else if (st === 'pass') {
+        busy.add(pTo); setT(pTo, P(pTo).x + d * 5, P(pTo).z); pTo.sep.active = false;
+        attack(bp.x, bp.z); defend(bp.x, bp.z, 3.2);
+        if (now - stT >= pDur) { car = pTo; st = 'run'; car.passAt = now + (rnd() < .25 ? 3 : 1 + rnd() * .9); tackler = null; }
+      } else if (st === 'tackle' || st === 'ruck' || st === 'pickup') {
+        const rx = ruck.x, rz = ruck.z;
+        if (st === 'tackle' && now - stT > .7) { st = 'ruck'; stT = now; ruckers = [...nearestN(A, 3, rx, rz), ...nearestN(D, 2, rx, rz)]; }
+        if (st === 'ruck') {
+          ruckers.forEach((p, j) => {
+            busy.add(p); const own = p.team === atk, k = own ? j : j - 3;
+            setT(p, rx + (own ? -d : d) * (.85 + (k % 2) * .3), rz + (k - (own ? 1 : .5)) * .62); p.v.maxSpeed = 3.5;
+            if (flat(P(p), ruck) < 1.5) p.bind = 1;
+          });
+          if (!busy.has(A[8])) { busy.add(A[8]); setT(A[8], rx - d * 1.3, rz); }
+        }
+        if (st === 'pickup') { busy.add(car); setT(car, rx - d * .5, rz); car.v.maxSpeed = 3.5; car.sep.active = false; }
+        attack(rx - d * 1.2, rz); defend(rx, rz, 3.6);
+        if (st === 'ruck' && now - stT > 1.6) {
+          car.upAt = now; if (tackler) tackler.upAt = now;
+          side = rz < 0 ? 1 : -1; tackler = null; ruckers = [];
+          if (rnd() < .15) { atk = 1 - atk; car = nearestN(teams[atk], 1, rx, rz)[0]; car.passAt = now + .9 + rnd(); } // turnover
+          else { car = A[8]; car.passAt = now + .3; }
+          st = 'pickup'; stT = now;
+        } else if (st === 'pickup' && (flat(P(car), ruck) < 1 || now - stT > 3)) { st = 'run'; car.passAt = Math.max(car.passAt, now + .2); }
+      } else if (st === 'try') {
+        const k = now - stT; busy.add(car);
+        for (const p of A) {
+          if (p === car) continue; busy.add(p);
+          if (p.i % 2 && k < 2.6) { setT(p, P(car).x - d * 1.8, P(car).z + ((p.i % 5) - 2) * 1.1); p.cheer = flat(P(p), P(car)) < 5; }
+          else setT(p, d * (HX - 15), clZ(((p.i * 7) % 15 - 7) * 1.8));
+          p.v.maxSpeed = 3.5;
+        }
+        for (const p of D) { busy.add(p); setT(p, d * (HX + 1.6 + (p.i % 2) * .9), (p.i - 7) * .85); p.v.maxSpeed = 2.2; }
+        if (k > 2.8) { st = 'conv'; stT = now; teeP.set(d * (HX - 11), 0, clZ(tryZ * .5, 7)); kicker = A[9]; kicked = false; tee.position.set(teeP.x, .075, teeP.z); tee.visible = true; }
+      } else if (st === 'conv') {
+        const k = now - stT;
+        for (const p of all) busy.add(p);
+        A.forEach((p) => { if (p !== kicker) { setT(p, teeP.x - d * (5 + (p.i % 4) * 1.4), clZ(teeP.z + ((p.i % 7) - 3) * 2.4)); p.v.maxSpeed = 2.6; } });
+        D.forEach((p) => { setT(p, d * (HX + 1.6 + (p.i % 2) * .9), (p.i - 7) * .85); p.v.maxSpeed = 2.6; });
+        if (!kicked) {
+          if (k < 3.2) setT(kicker, teeP.x - d * 2.6, teeP.z + .8);
+          else { setT(kicker, teeP.x - d * .3, teeP.z + .1); kicker.v.maxSpeed = 3; }
+          if ((k > 3.2 && flat(P(kicker), teeP) < .6) || k > 9) {
+            kicked = true; kickT = now; kicker.kick = now; good = rnd() < .78;
+            const zPost = good ? (rnd() - .5) * 3.4 : (rnd() < .5 ? -1 : 1) * (3.3 + rnd() * 1.8);
+            sPost = (HX - teeP.x * d) / (HX + 6 - teeP.x * d); aimZ = teeP.z + (zPost - teeP.z) / sPost;
+          }
+        } else {
+          setT(kicker, P(kicker).x, P(kicker).z);
+          if (good && (now - kickT) / 2.4 > sPost) A.forEach((p) => { p.cheer = true; });
+          if (now - kickT > 4.4) { st = 'reset'; stT = now; tee.visible = false; }
+        }
+      } else if (st === 'reset' || st === 'kick') {
+        // restart: the side that conceded kicks off from halfway
+        for (const p of all) { busy.add(p); p.v.maxSpeed = 3.6; }
+        if (st === 'reset') {
+          D.forEach((p) => setT(p, p.i === 9 ? d * 1 : d * 1.8, p.i === 9 ? .3 : clZ((p.i - 7) * 2.2)));
+          A.forEach((p) => setT(p, -d * (5 + (p.i % 3) * 4.5), clZ(((p.i * 7) % 15 - 7) * 2.1)));
+          if (now - stT > 4.6) { st = 'kick'; stT = now; kTo.set(-d * (10 + rnd() * 5), BR, (rnd() - .5) * 16); D[9].kick = now; }
+        } else {
+          const s = (now - stT) / 2.5, cat = nearestN(A, 1, kTo.x, kTo.z)[0];
+          D.forEach((p) => setT(p, clX(d * 1.8 + (kTo.x + d * 3 - d * 1.8) * Math.min(1, s)), clZ(kTo.z * Math.min(1, s) + (p.i - 7) * 1.7)));
+          A.forEach((p, i) => { if (p !== cat) setT(p, clX(kTo.x - d * (2 + (i % 4) * 1.5)), clZ(kTo.z + ((i % 7) - 3) * 2.4)); });
+          setT(cat, kTo.x, kTo.z); cat.v.maxSpeed = 4.8;
+          if (s >= 1) {
+            const got = all.filter((p) => !p.downT && flat(P(p), kTo) < 1.1).sort((a, b) => flat(P(a), kTo) - flat(P(b), kTo))[0];
+            if (got || s > 2) { car = got || cat; atk = car.team; st = 'run'; side = kTo.z < 0 ? 1 : -1; car.passAt = now + 1; tackler = null; }
+          }
+        }
+      }
+
+      em.update(dt);
+      for (const p of all) { const q = P(p); q.x = Math.max(-DEAD - 2, Math.min(DEAD + 2, q.x)); q.z = clZ(q.z, HZ + 2); q.y = 0; }
+
+      // ---------- ball
+      const dd = atk ? -1 : 1;
+      if (st === 'run') { bp.copy(hands(car)); ball.rotation.set(0, car.yaw - Math.PI / 2, 0); }
+      else if (st === 'pass') {
+        const s = Math.min(1, (now - stT) / pDur); bp.lerpVectors(pf, hands(pTo), s); bp.y += Math.sin(s * Math.PI) * .5;
+        ball.rotation.set(0, pTo.yaw - Math.PI / 2, -s * 9);
+      } else if (st === 'tackle' || st === 'ruck' || st === 'pickup') { bp.set(ruck.x - dd * .7, BR, ruck.z); ball.rotation.set(0, Math.PI / 2, 0); }
+      else if (st === 'try') { bp.copy(tryBall); ball.rotation.set(0, 0, 0); }
+      else if (st === 'conv') {
+        const base = d > 0 ? .5 : .5 + Math.PI;
+        if (!kicked) { bp.set(teeP.x, .15 + BR * 1.3, teeP.z); ball.rotation.set(0, base, -1.15); }
+        else {
+          const s = (now - kickT) / 2.4, y = .3 + 2.1 * s + 24 * s * (1 - s);
+          if (y > BR) { bp.set(teeP.x + (d * (HX + 6) - teeP.x) * s, y, teeP.z + (aimZ - teeP.z) * s); ball.rotation.set(0, base, -1.15 - s * 14); }
+          else bp.y = BR;
+        }
+      } else if (st === 'reset') { bp.set(0, BR, 0); ball.rotation.set(0, 0, 0); }
+      else if (st === 'kick') {
+        const s = Math.min(1, (now - stT) / 2.5);
+        bp.set(kTo.x * s, BR + 22 * s * (1 - s), kTo.z * s); ball.rotation.set(0, 0, -s * 12);
+      }
+      for (const p of all) pose(p, dt, bp, now);
+      syncBall();
+    });
+    return out;
   }
 
   // ======================================================== F1
@@ -467,12 +901,13 @@ async function init() {
 
   // ---------- layout + camera
   const base = new THREE.Vector3(), look = new THREE.Vector3();
+  let wideNow = true, pan = 0, lastF = 0;
   function layout() {
     const r = canvas.getBoundingClientRect(); const w = r.width, h = r.height;
-    renderer.setSize(w, h, false); const wide = w > 900;
+    renderer.setSize(w, h, false); const wide = w > 900; wideNow = wide;
     camera.aspect = w / h; camera.fov = wide ? 36 : 58; camera.updateProjectionMatrix();
     const pos = wide ? cfg.cards.wide : cfg.cards.narrow;
-    cardObjs.forEach((o) => { const [x, z] = pos[o.i] || [0, 0]; o.x = x; o.z = z; o.ring.position.set(x, .03, z); });
+    cardObjs.forEach((o) => { const [x, z] = pos[o.i] || [0, 0]; o.x = x; o.z = z; });
     const [b, l] = wide ? cfg.cam.wide : cfg.cam.narrow; base.set(...b); look.set(...l);
   }
   layout(); addEventListener('resize', layout);
@@ -486,10 +921,12 @@ async function init() {
   function frame() {
     const t = clock.getElapsedTime();
     uTime.value = t;
-    camera.position.set(base.x + Math.sin(t * .12) * 2 + mx * 5, base.y + my * -2.5, base.z + Math.cos(t * .12) * 1.5);
-    camera.lookAt(look);
+    const fdt = Math.min(.1, t - lastF); lastF = t;
+    if (cfg.follow && wideNow) { const f = cfg.follow, want = Math.max(f.min, Math.min(f.max, (cfg.ballX() - f.at) * f.k)); pan += (want - pan) * Math.min(1, fdt * .9); }
+    camera.position.set(base.x + pan + Math.sin(t * .12) * 2 + mx * 5, base.y + my * -2.5, base.z + Math.cos(t * .12) * 1.5);
+    camera.lookAt(look.x + pan, look.y, look.z);
     cardObjs.forEach((o) => {
-      o.grp.position.set(o.x, 5.4 + Math.sin(t * 1.1 + o.i * 1.7) * .35, o.z);
+      o.grp.position.set(o.x + pan, 5.4 + Math.sin(t * 1.1 + o.i * 1.7) * .35, o.z); o.ring.position.set(o.x + pan, .03, o.z);
       o.grp.lookAt(camera.position.x, o.grp.position.y, camera.position.z);
       o.grp.rotateY(Math.sin(t * .6 + o.i) * .12);
       const s = 1 + Math.sin(t * 2 + o.i) * .06; o.ring.scale.set(s, s, s); o.ring.material.opacity = .5 + Math.sin(t * 2 + o.i) * .25;
