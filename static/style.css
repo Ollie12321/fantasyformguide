@@ -33,7 +33,7 @@ html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
 html.lenis, html.lenis body { height: auto; }
 .lenis.lenis-smooth { scroll-behavior: auto !important; }
 .lenis.lenis-stopped { overflow: hidden; }
-body { margin: 0; color: var(--ink); background: var(--bg); font: 400 16px/1.55 var(--body); overflow-x: hidden; min-height: 100vh; }
+body { margin: 0; color: var(--ink); background: var(--bg); font: 400 16px/1.55 var(--body); overflow-x: clip; min-height: 100vh; }  /* clip, not hidden: hidden makes body a scroll box and the sticky header stops sticking */
 body::before {
   content: ""; position: fixed; inset: -10%; z-index: -10; pointer-events: none;
   background:
@@ -989,6 +989,6 @@ html { overflow-x: clip; }
 @media (max-width: 1080px) { nav > a { font: 800 semi-expanded 1rem var(--disp); text-transform: uppercase; } }
 
 /* phones: the menu sits inside the blurred header, where its own blur cannot work, so give it a solid card */
-@media (max-width: 1080px) { nav.open { background: #fbfcf8; box-shadow: 0 24px 60px -20px rgba(11, 26, 18, .45); } }
+@media (max-width: 1080px) { nav.open { overscroll-behavior: contain; background: #fbfcf8; box-shadow: 0 24px 60px -20px rgba(11, 26, 18, .45); } }
 /* phones: the aim hint wraps onto a second line, so drop the status message below it */
 @media (max-width: 600px) { .ck-msg:not(.good):not(.bad), .pk-msg:not(.good):not(.bad) { top: 114px; } }

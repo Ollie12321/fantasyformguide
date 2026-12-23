@@ -626,7 +626,7 @@ async function init() {
       const cup = new THREE.Group(); scene.add(cup);
       const prof = [[0, 0], [.95, 0], [.95, .12], [.62, .2], [.5, .32], [.2, .5], [.16, 1.05], [.3, 1.2], [.5, 1.32], [.9, 1.75], [1.15, 2.4], [1.25, 3.05], [1.3, 3.15], [1.18, 3.15], [1.08, 2.5], [.82, 1.9], [.3, 1.55], [0, 1.5]].map(([x, y]) => new THREE.Vector2(x, y));
       const body = new THREE.Mesh(new THREE.LatheGeometry(prof, 72), gold); body.castShadow = true; cup.add(body);
-      [-1, 1].forEach((s) => { const h = new THREE.Mesh(new THREE.TorusGeometry(.55, .09, 14, 40, Math.PI * 1.15), gold); h.position.set(s * 1.25, 2.45, 0); h.rotation.z = s > 0 ? -Math.PI * .55 : Math.PI * 1.55; h.castShadow = true; cup.add(h); });
+      [-1, 1].forEach((s) => { const h = new THREE.Mesh(new THREE.TorusGeometry(.55, .09, 14, 48, Math.PI * 1.3), gold); h.position.set(s * 1.25, 2.45, 0); h.rotation.z = s > 0 ? -Math.PI * .7 : Math.PI * .4; h.castShadow = true; cup.add(h); });
       cup.position.y = 1.15;
       const plinth = new THREE.Mesh(new RoundedBoxGeometry(2.6, 1.15, 2.6, 4, .12), std('#0b1a12', { roughness: .3, metalness: .2 })); plinth.position.y = .575; plinth.castShadow = plinth.receiveShadow = true; scene.add(plinth);
       const plate = new THREE.Mesh(new THREE.PlaneGeometry(1.9, .5), new THREE.MeshStandardMaterial({ map: tex(760, 200, (g, w, h) => { g.fillStyle = '#c8f53c'; rr(g, 0, 0, w, h, 26); g.fill(); g.fillStyle = '#0b1a12'; g.textAlign = 'center'; fit(g, 'FANTASY FORM GUIDE', w - 60, 70); g.fillText('FANTASY FORM GUIDE', w / 2, 128); }), transparent: true, roughness: .4 }));

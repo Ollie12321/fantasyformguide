@@ -35,6 +35,13 @@
   window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); window.__ffgInstall = e; window.dispatchEvent(new Event('ffg:installable')); });
   var burger = $('.burger'), nav = $('#nav');
   if (burger) burger.addEventListener('click', function () { burger.setAttribute('aria-expanded', nav.classList.toggle('open')); });
+  if (burger && nav) {
+    nav.setAttribute('data-lenis-prevent', '');
+    var shut = function () { if (nav.classList.contains('open')) { nav.classList.remove('open'); burger.setAttribute('aria-expanded', 'false'); } };
+    document.addEventListener('click', function (e) { if (!nav.contains(e.target) && !burger.contains(e.target)) shut(); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') shut(); });
+    nav.addEventListener('click', function (e) { if (e.target.closest('a')) setTimeout(shut, 50); });
+  }
 
   /* ---------- consent ---------- */
   var consent = $('#consent');
