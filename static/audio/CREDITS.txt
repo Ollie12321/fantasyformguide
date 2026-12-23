@@ -7,3 +7,9 @@ kick.mp3       - "Soccer Ball Kick" by bittermelonheart, freesound.org/s/555042
 f1_pass.mp3    - "F1practice3MelbGP2012" by Ears68, freesound.org/s/150337
 f1_loop.mp3    - "F-1 race cars restart 1st lap Turn 11" by Ears68, freesound.org/s/150338
 f1_start.mp3   - "F-1 race car idle and race start" by Ears68, freesound.org/s/181187
+ui_click.mp3   - "UI Button Click" by benzix2, freesound.org/s/467951
+ui_pop.mp3     - "Plop!" by Breviceps, freesound.org/s/447910
+ui_coin.mp3    - "Game Pickup" by IENBA, freesound.org/s/698768
+ui_levelup.mp3 - "Game Powerup" by Jofae, freesound.org/s/368651
+ui_badge.mp3   - "Magic Reveal" by IENBA, freesound.org/s/752275
+ui_whoosh.mp3  - "Swoosh" by Shinplaster, freesound.org/s/264777

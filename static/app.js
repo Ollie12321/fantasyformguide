@@ -8,6 +8,9 @@
   };
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function track(name, params) { if (window.gtag) gtag('event', name, params || {}); }
+  var reduceM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (window.gsap) ['Flip', 'ScrambleTextPlugin', 'CustomEase', 'CustomWiggle', 'Physics2DPlugin'].forEach(function (n) { if (window[n]) window.gsap.registerPlugin(window[n]); });
+  if (window.CustomWiggle) try { window.CustomWiggle.create('ffgShake', { wiggles: 6, type: 'easeOut' }); } catch (e) {}
 
   /* ---------- nav ---------- */
   var burger = $('.burger'), nav = $('#nav');
@@ -155,27 +158,29 @@
   if (pd) {
     var rows = JSON.parse(pd.textContent), tbody = $('#ptable tbody'), sortK = 'proj', dir = -1, posV = '';
     var priceEl = $('#f-price'), q = $('#f-q');
-    var render = function () {
+    var render = function (anim) {
       var mx = +priceEl.value, term = q.value.trim().toLowerCase();
+      var F = window.Flip, state = anim && F && !reduceM ? F.getState(tbody.querySelectorAll('tr')) : null;
       tbody.innerHTML = rows.filter(function (r) {
         return (!posV || r.pos === posV) && r.price <= mx && (!term || (r.name + ' ' + r.team).toLowerCase().indexOf(term) > -1);
       }).sort(function (a, b) { var x = a[sortK], y = b[sortK]; return (typeof x === 'string' ? x.localeCompare(y) : x - y) * dir; })
         .slice(0, 200).map(function (r) {
-          return '<tr><td><b>' + (r.s ? '<a href="/players/' + r.s + '/">' + esc(r.name) + '</a>' : esc(r.name)) + '</b><small>' + esc(r.team) + ' · ' + r.pos + '</small></td><td>' + esc(r.fx) + '</td>' +
+          return '<tr data-flip-id="' + esc(r.s || r.name) + '"><td><b>' + (r.s ? '<a href="/players/' + r.s + '/">' + esc(r.name) + '</a>' : esc(r.name)) + '</b><small>' + esc(r.team) + ' · ' + r.pos + '</small></td><td>' + esc(r.fx) + '</td>' +
             '<td class="n">£' + (r.price / 10).toFixed(1) + 'm</td><td class="n">' + r.own.toFixed(1) + '%</td><td class="n">' + r.form.toFixed(1) + '</td>' +
             '<td class="n">' + r.xgi90.toFixed(2) + '</td><td class="n">' + r.pts + '</td><td class="n"><b style="color:var(--lime);font-family:var(--led)">' + r.proj.toFixed(1) + '</b></td><td class="n">' + r.proj6.toFixed(1) + '</td></tr>';
         }).join('');
+      if (state) F.from(state, { targets: tbody.querySelectorAll('tr'), duration: .55, ease: 'power3.inOut', stagger: .008, absolute: false, onEnter: function (els) { return window.gsap.fromTo(els, { opacity: 0, x: -20 }, { opacity: 1, x: 0, duration: .4, stagger: .01 }); }, onLeave: function (els) { return window.gsap.to(els, { opacity: 0, duration: .2 }); } });
     };
     $$('#f-pos button').forEach(function (b) {
-      b.addEventListener('click', function () { $$('#f-pos button').forEach(function (o) { o.classList.remove('on'); }); b.classList.add('on'); posV = b.getAttribute('data-v'); render(); });
+      b.addEventListener('click', function () { $$('#f-pos button').forEach(function (o) { o.classList.remove('on'); }); b.classList.add('on'); posV = b.getAttribute('data-v'); render(true); });
     });
     $$('#ptable th').forEach(function (th) {
       th.addEventListener('click', function () {
         var k = th.getAttribute('data-k'); dir = (k === sortK) ? -dir : (k === 'name' || k === 'fx' ? 1 : -1); sortK = k;
-        $$('#ptable th').forEach(function (o) { o.classList.remove('asc', 'desc'); }); th.classList.add(dir === 1 ? 'asc' : 'desc'); render();
+        $$('#ptable th').forEach(function (o) { o.classList.remove('asc', 'desc'); }); th.classList.add(dir === 1 ? 'asc' : 'desc'); render(true);
       });
     });
-    priceEl.addEventListener('change', render); q.addEventListener('input', render); render();
+    priceEl.addEventListener('change', function () { render(true); }); q.addEventListener('input', function () { render(false); }); render();
     // the galaxy sends a click here: filter to that player and bring the row into view
     window.addEventListener('ffg:find-player', function (e) {
       q.value = e.detail.name; posV = ''; $$('#f-pos button').forEach(function (o) { o.classList.toggle('on', !o.getAttribute('data-v')); });
@@ -404,7 +409,12 @@
       S.guesses.push(id); store.set('ffg_guess', S);
       if (id === targetId) finish(true); else if (S.guesses.length >= MAX) finish(false);
       renderGuess(); emitGuess(true);
-      if (!S.done) { var last = $$('.g-row:not(.empty)').pop(); if (last && $$('.y', last).length >= 3) burstAt(last, 24); }
+      var last = $$('.g-row:not(.empty)').pop();
+      if (last && window.gsap && !reduceM) {
+        window.gsap.from(last.children, { rotateX: -90, opacity: 0, transformOrigin: '50% 0%', duration: .45, stagger: .09, ease: 'back.out(2)' });
+        if (!S.won) window.gsap.fromTo(last, { x: 0 }, { x: 9, duration: .6, ease: window.CustomWiggle ? 'ffgShake' : 'none', delay: .7, clearProps: 'x' });
+      }
+      if (!S.done) { if (last && $$('.y', last).length >= 3) burstAt(last, 24); }
     };
     renderGuess();
   }

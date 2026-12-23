@@ -1,0 +1,230 @@
+/* Play layer: every click answers back, and visits, picks and puzzles earn form points.
+   Points, levels, streaks, daily challenges and badges live in this browser only (localStorage), no accounts.
+   Kept off the operator and safer-gambling pages on purpose (body.calm). */
+(function () {
+  'use strict';
+  var body = document.body;
+  if (!body || body.classList.contains('calm')) return;
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var G = function () { return window.gsap; };
+  var KEY = 'ffg_play';
+  var load = function () { try { return JSON.parse(localStorage.getItem(KEY)) || null; } catch (e) { return null; } };
+  var S = load() || { xp: 0, streak: 0, best: 0, last: '', pages: {}, players: 0, seenPlayers: {}, badges: {}, daily: { day: '', done: {} }, pokes: { day: '', n: 0 }, shares: {}, ui: true };
+  var save = function () { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+  var dayStr = function (d) { d = d || new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
+  var today = dayStr(), yest = dayStr(new Date(Date.now() - 864e5));
+
+  var LEVELS = [[0, 'Sunday League'], [60, 'Academy'], [150, 'Reserves'], [300, 'First Team'], [500, 'Fan Favourite'], [800, 'Club Captain'], [1200, 'International'], [1800, 'Golden Boot'], [2600, "Ballon d'Or"], [3600, 'Legend']];
+  var BADGES = {
+    first_call: ['⚡', 'First call', 'Made a Captain Clash pick'],
+    detective: ['🔎', 'Detective', 'Solved a Guess the Player'],
+    sniper: ['🎯', 'Sniper', 'Solved one in three guesses or fewer'],
+    hot3: ['🔥', 'On fire', 'Three days in a row'],
+    hot7: ['🏆', 'Week warrior', 'Seven days in a row'],
+    scout: ['🧭', 'Scout', 'Opened ten player pages'],
+    social: ['📣', 'Hype man', 'Shared a card'],
+    explorer: ['🗺️', 'Explorer', 'Visited every main page'],
+    hattrick: ['⚽', 'Hat-trick', 'Finished all three daily challenges'],
+    owl: ['🦉', 'Night owl', 'Checked in after midnight'],
+    early: ['🌅', 'Early doors', 'Checked in before 7am'],
+    tinkerer: ['🕹️', 'Tinkerer', 'Played with the 3D scenes'],
+  };
+  var CHALLENGES = [['clash', 'Make a Captain Clash call', '/captain-clash/'], ['guess', "Play today's Guess the Player", '/guess/'], ['captains', 'Check the captain picks', '/captains/']];
+  var MAIN = ['/', '/captain-clash/', '/guess/', '/captains/', '/players/', '/fixtures/'];
+  var lvlOf = function (xp) { var i = 0; while (i + 1 < LEVELS.length && xp >= LEVELS[i + 1][0]) i++; return i; };
+
+  // ---------- sounds (only after the visitor has turned sound on somewhere on the site)
+  var AC = null, BUF = {}, snd = { on: localStorage.getItem('ffg_sound') === '1' };
+  var NAMES = ['ui_click', 'ui_pop', 'ui_coin', 'ui_levelup', 'ui_badge', 'ui_whoosh'];
+  function initAudio() {
+    if (AC) return; try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
+    NAMES.forEach(function (n) {
+      fetch('/static/audio/' + n + '.mp3?v=1').then(function (r) { return r.arrayBuffer(); }).then(function (a) { return AC.decodeAudioData(a); }).then(function (b) { BUF[n] = b; }).catch(function () {});
+    });
+  }
+  function play(n, vol, rate) {
+    if (!snd.on || !S.ui) return; initAudio(); if (!AC || !BUF[n]) return;
+    if (AC.state === 'suspended') AC.resume();
+    var s = AC.createBufferSource(), g = AC.createGain(); s.buffer = BUF[n]; s.playbackRate.value = rate || 1; g.gain.value = vol == null ? .5 : vol;
+    s.connect(g); g.connect(AC.destination); s.start();
+  }
+  window.addEventListener('ffg:sound', function (e) { snd.on = !!e.detail; localStorage.setItem('ffg_sound', snd.on ? '1' : '0'); if (snd.on) initAudio(); renderPanel(); });
+  var acted = false; addEventListener('pointerdown', function () { acted = true; }, { once: true, capture: true });
+  var buzz = function (ms) { if (acted && navigator.vibrate) try { navigator.vibrate(ms); } catch (e) {} };
+
+  // ---------- confetti (canvas-confetti), small pops and big celebrations
+  var BRAND = ['#c8f53c', '#0fa356', '#ff5a1f', '#ffd23f', '#5ad1ff', '#ffffff'];
+  function pop(x, y, n, big) {
+    if (reduce || !window.confetti) return;
+    window.confetti({ particleCount: n || 10, spread: big ? 100 : 70, startVelocity: big ? 38 : 16, ticks: big ? 200 : 55, gravity: 1.1, scalar: big ? 1 : .55, decay: .9,
+      origin: { x: x / innerWidth, y: y / innerHeight }, colors: BRAND, disableForReducedMotion: true, zIndex: 120 });
+  }
+  var ballShape = null;
+  function celebrate() {
+    if (reduce || !window.confetti) return;
+    if (!ballShape && window.confetti.shapeFromText) try { ballShape = window.confetti.shapeFromText({ text: '⚽', scalar: 2 }); } catch (e) {}
+    var shapes = ballShape ? ['star', 'circle', ballShape] : ['star', 'circle'];
+    [[0, .7, 60], [1, .7, 120]].forEach(function (o) {
+      window.confetti({ particleCount: 70, angle: o[2], spread: 60, startVelocity: 55, origin: { x: o[0], y: o[1] }, colors: BRAND, shapes: shapes, scalar: 1.2, ticks: 260, zIndex: 120 });
+    });
+  }
+
+  // ---------- floating "+10" where the points were earned
+  function floater(txt, x, y, gold) {
+    var el = document.createElement('div'); el.className = 'xp-float' + (gold ? ' gold' : ''); el.textContent = txt;
+    body.appendChild(el); var w = el.offsetWidth; el.style.left = Math.max(w / 2 + 10, Math.min(innerWidth - w / 2 - 10, x)) + 'px'; el.style.top = Math.max(90, Math.min(innerHeight - 30, y)) + 'px';
+    var g = G();
+    if (g && !reduce) g.fromTo(el, { y: 0, scale: .6, opacity: 0 }, { y: -70, scale: 1, opacity: 1, duration: .5, ease: 'back.out(2.5)', onComplete: function () { g.to(el, { y: -110, opacity: 0, duration: .6, delay: .35, ease: 'power2.in', onComplete: function () { el.remove(); } }); } });
+    else setTimeout(function () { el.remove(); }, 1200);
+  }
+
+  // ---------- header pill: level ring, name and streak flame
+  var pill = document.createElement('button'); pill.type = 'button'; pill.className = 'xp-pill'; pill.setAttribute('aria-haspopup', 'dialog'); pill.setAttribute('aria-expanded', 'false');
+  pill.innerHTML = '<span class="xp-ring"><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15.5" class="bg"/><circle cx="18" cy="18" r="15.5" class="fg"/></svg><b></b></span><span class="xp-t"><em></em><small></small></span><span class="xp-flame" aria-hidden="true">🔥<i></i></span>';
+  var topIn = $('.top-in'), burger = $('.burger');
+  if (topIn) topIn.insertBefore(pill, burger || null);
+  var panel = document.createElement('div'); panel.className = 'xp-panel'; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Your form'); panel.hidden = true; body.appendChild(panel);
+  var shownXp = S.xp;
+  function renderPill(xpShown) {
+    var xp = xpShown == null ? S.xp : xpShown, i = lvlOf(xp), lo = LEVELS[i][0], hi = (LEVELS[i + 1] || [lo + 1000])[0], f = Math.min(1, (xp - lo) / (hi - lo));
+    pill.querySelector('.fg').style.strokeDashoffset = (97.4 * (1 - f)).toFixed(1);
+    pill.querySelector('b').textContent = i + 1;
+    pill.querySelector('em').textContent = LEVELS[i][1];
+    pill.querySelector('small').textContent = Math.round(xp) + ' pts';
+    pill.querySelector('.xp-flame i').textContent = S.streak;
+    pill.querySelector('.xp-flame').classList.toggle('cold', S.streak < 2);
+    pill.setAttribute('aria-label', 'Level ' + (i + 1) + ', ' + LEVELS[i][1] + ', ' + Math.round(xp) + ' points, ' + S.streak + ' day streak');
+  }
+  function renderPanel() {
+    if (panel.hidden) return;
+    var i = lvlOf(S.xp), lo = LEVELS[i][0], nx = LEVELS[i + 1], f = nx ? (S.xp - lo) / (nx[0] - lo) : 1;
+    var ch = CHALLENGES.map(function (c) { var ok = S.daily.done[c[0]]; return '<a class="xp-ch' + (ok ? ' ok' : '') + '" href="' + c[2] + '"><i>' + (ok ? '✓' : '') + '</i><span>' + c[1] + '</span><b>+' + (ok ? '✓' : '20') + '</b></a>'; }).join('');
+    var nDone = CHALLENGES.filter(function (c) { return S.daily.done[c[0]]; }).length;
+    var bd = Object.keys(BADGES).map(function (k) { var b = BADGES[k], got = !!S.badges[k]; return '<div class="xp-b' + (got ? ' got' : '') + '" title="' + b[1] + ': ' + b[2] + '"><span>' + (got ? b[0] : '?') + '</span><small>' + b[1] + '</small></div>'; }).join('');
+    panel.innerHTML = '<div class="xp-h"><div class="xp-lvl"><span>Level ' + (i + 1) + '</span><b class="xp-name">' + LEVELS[i][1] + '</b></div><div class="xp-st"><b>' + S.streak + '</b><span>day streak</span></div></div>' +
+      '<div class="xp-bar"><span style="width:' + (f * 100).toFixed(1) + '%"></span></div><p class="xp-next">' + (nx ? Math.ceil(nx[0] - S.xp) + ' pts to ' + nx[1] : 'Top level. Legend status.') + '</p>' +
+      '<h3>Today\'s challenges <small>' + nDone + '/3 · all three = +50</small></h3>' + ch +
+      '<h3>Badges <small>' + Object.keys(S.badges).length + '/' + Object.keys(BADGES).length + '</small></h3><div class="xp-bs">' + bd + '</div>' +
+      '<label class="xp-snd"><input type="checkbox"' + (snd.on && S.ui ? ' checked' : '') + '> Click sounds</label>' +
+      '<p class="xp-fine">Points live in this browser only. No account, nothing to sign up for.</p>';
+    var cb = panel.querySelector('.xp-snd input');
+    cb.addEventListener('change', function () { S.ui = cb.checked; snd.on = cb.checked || snd.on; if (cb.checked) { localStorage.setItem('ffg_sound', '1'); initAudio(); } save(); });
+    var g = G(), nm = panel.querySelector('.xp-name');
+    if (g && window.ScrambleTextPlugin && !reduce) g.from(nm, { duration: .8, scrambleText: { text: LEVELS[i][1], chars: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', speed: .6 } });
+    if (g && !reduce) g.from(panel.querySelectorAll('.xp-ch, .xp-b'), { y: 10, opacity: 0, duration: .35, stagger: .025, ease: 'power2.out' });
+  }
+  function openPanel(open) {
+    panel.hidden = !open; pill.setAttribute('aria-expanded', String(open));
+    if (open) { renderPanel(); var r = pill.getBoundingClientRect(); panel.style.top = (r.bottom + 10) + 'px'; panel.style.right = Math.max(10, innerWidth - r.right) + 'px'; play('ui_whoosh', .35); var g = G(); if (g && !reduce) g.fromTo(panel, { y: -12, opacity: 0, scale: .97 }, { y: 0, opacity: 1, scale: 1, duration: .35, ease: 'back.out(1.8)' }); }
+  }
+  pill.addEventListener('click', function (e) { e.stopPropagation(); openPanel(panel.hidden); });
+  document.addEventListener('click', function (e) { if (!panel.hidden && !panel.contains(e.target) && e.target !== pill) openPanel(false); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !panel.hidden) { openPanel(false); pill.focus(); } });
+
+  // ---------- awarding points
+  var queue = [], busy = false;
+  function award(pts, why, x, y) {
+    queue.push([pts, why, x, y]); if (!busy) next();
+  }
+  function next() {
+    var a = queue.shift(); if (!a) { busy = false; return; } busy = true;
+    var pts = a[0], why = a[1], r = pill.getBoundingClientRect();
+    var x = a[2] == null ? r.left + r.width / 2 : a[2], y = a[3] == null ? r.bottom + 30 : a[3];
+    var lucky = pts >= 5 && Math.random() < .1; if (lucky) pts *= 2;
+    var before = lvlOf(S.xp); S.xp += pts; save();
+    floater('+' + pts + (lucky ? ' · double!' : '') + (why ? '  ' + why : ''), x, y, lucky);
+    play(lucky ? 'ui_levelup' : 'ui_coin', lucky ? .35 : .4, lucky ? 1.3 : 1 + Math.random() * .1); buzz(lucky ? [10, 40, 10] : 8);
+    if (lucky) pop(x, y, 40, true);
+    var g = G(), o = { v: shownXp };
+    if (g && !reduce) g.to(o, { v: S.xp, duration: .9, ease: 'power2.out', onUpdate: function () { renderPill(o.v); } });
+    else renderPill();
+    shownXp = S.xp;
+    pill.classList.remove('bump'); void pill.offsetWidth; pill.classList.add('bump');
+    if (lvlOf(S.xp) > before) setTimeout(function () { levelUp(lvlOf(S.xp)); }, 700);
+    setTimeout(next, 420);
+  }
+  function badge(k) {
+    if (S.badges[k] || !BADGES[k]) return; S.badges[k] = today; save();
+    var b = BADGES[k], el = document.createElement('div'); el.className = 'xp-toast';
+    el.innerHTML = '<span class="xp-medal">' + b[0] + '</span><div><small>Badge unlocked</small><b>' + b[1] + '</b><em>' + b[2] + '</em></div>';
+    body.appendChild(el); play('ui_badge', .4); buzz([12, 50, 12]);
+    var g = G();
+    setTimeout(function () { el.classList.add('in'); var r = el.getBoundingClientRect(); pop(r.left + 40, r.top + 30, 30, false); }, 30);
+    if (g && !reduce) g.fromTo(el.querySelector('.xp-medal'), { rotateY: 0 }, { rotateY: 720, duration: 1.2, ease: 'power3.out', delay: .1 });
+    setTimeout(function () { el.classList.remove('in'); setTimeout(function () { el.remove(); }, 500); }, 3800);
+  }
+  function levelUp(i) {
+    var el = document.createElement('div'); el.className = 'xp-lvlup'; el.setAttribute('role', 'status');
+    el.innerHTML = '<div class="xp-lvlup-in"><small>Level up</small><b class="n">' + (i + 1) + '</b><h2>' + LEVELS[i][1] + '</h2><p>' + (LEVELS[i + 1] ? 'Next: ' + LEVELS[i + 1][1] + ' at ' + LEVELS[i + 1][0] + ' pts' : 'You made it to the top.') + '</p></div>';
+    body.appendChild(el); play('ui_levelup', .5); buzz([20, 60, 20, 60, 40]); celebrate();
+    var g = G();
+    if (g && !reduce) {
+      g.fromTo(el.querySelector('.xp-lvlup-in'), { scale: .4, rotate: -8, opacity: 0 }, { scale: 1, rotate: 0, opacity: 1, duration: .7, ease: 'back.out(2)' });
+      if (window.SplitText) { var sp = window.SplitText.create(el.querySelector('h2'), { type: 'chars' }); g.from(sp.chars, { yPercent: 120, opacity: 0, stagger: .03, duration: .5, ease: 'back.out(2)', delay: .25 }); }
+    }
+    var close = function () { el.classList.add('out'); setTimeout(function () { el.remove(); }, 400); };
+    el.addEventListener('click', close); setTimeout(close, 3200);
+  }
+  function challenge(k) {
+    if (S.daily.day !== today) S.daily = { day: today, done: {} };
+    if (S.daily.done[k]) return; S.daily.done[k] = 1; save();
+    var c = CHALLENGES.filter(function (q) { return q[0] === k; })[0];
+    award(20, 'Challenge: ' + c[1].toLowerCase());
+    if (CHALLENGES.every(function (q) { return S.daily.done[q[0]]; })) setTimeout(function () { award(50, 'Hat-trick!'); badge('hattrick'); celebrate(); }, 900);
+  }
+  window.FFGplay = { award: award, badge: badge, pop: pop, celebrate: celebrate, play: play };
+
+  // ---------- daily check-in and page visits
+  if (S.daily.day !== today) S.daily = { day: today, done: {} };
+  if (S.pokes.day !== today) S.pokes = { day: today, n: 0 };
+  renderPill();
+  var path = location.pathname;
+  setTimeout(function () {
+    if (S.last !== today) {
+      S.streak = S.last === yest ? S.streak + 1 : 1; S.best = Math.max(S.best, S.streak); S.last = today; save();
+      award(20 + Math.min(S.streak, 7) * 5, S.streak > 1 ? 'Day ' + S.streak + ' streak' : 'Daily check-in');
+      if (S.streak >= 3) badge('hot3'); if (S.streak >= 7) badge('hot7');
+      var h = new Date().getHours(); if (h < 4) badge('owl'); else if (h < 7) badge('early');
+    }
+    if (!S.pages[path]) { S.pages[path] = 1; save(); if (MAIN.indexOf(path) > -1 || path.indexOf('/players/') === 0) award(5, 'New page'); }
+    if (MAIN.every(function (p) { return S.pages[p]; })) badge('explorer');
+    if (/^\/players\/[^/]+\/$/.test(path) && !S.seenPlayers[path]) { S.seenPlayers[path] = 1; S.players = (S.players || 0) + 1; save(); award(3, 'Scouted'); if (S.players >= 10) badge('scout'); }
+    if (path === '/captains/') challenge('captains');
+  }, 900);
+
+  // ---------- events from the games and the 3D scenes
+  window.addEventListener('ffg:clash', function (e) { if (!e.detail || !e.detail.burst) return; var b = document.activeElement, r = b && b.getBoundingClientRect ? b.getBoundingClientRect() : null; award(10, 'Captain call', r ? r.left + r.width / 2 : null, r ? r.top : null); badge('first_call'); challenge('clash'); });
+  var guessN = -1;
+  window.addEventListener('ffg:guess', function (e) {
+    var d = e.detail; if (!d || !d.burst) return;
+    var n = d.clues ? d.clues.filter(function (c) { return c.ok; }).length : 0;
+    award(5 + (n > guessN && guessN >= 0 ? (n - guessN) * 2 : 0), d.done ? '' : 'Guess'); guessN = n;
+    if (d.done) { challenge('guess'); if (d.won) { var gs = (JSON.parse(localStorage.getItem('ffg_guess') || '{}').guesses || []).length || 6; award(50 + (6 - gs) * 10, 'Solved in ' + gs); badge('detective'); if (gs <= 3) badge('sniper'); } }
+  });
+  window.addEventListener('ffg:find-player', function () { award(3, 'Found him'); });
+  window.addEventListener('ffg:poke', function (e) {
+    if (S.pokes.day !== today) S.pokes = { day: today, n: 0 };
+    S.pokes.n++; save(); if (S.pokes.n >= 5) badge('tinkerer');
+    if (S.pokes.n <= 15) award(2, e.detail && e.detail.what ? e.detail.what : '', e.detail && e.detail.x, e.detail && e.detail.y);
+  });
+
+  // ---------- every click answers back: squash, pop, tick, buzz
+  var CLICKABLE = 'a, button, .vs-p, .chip, .sp, [role="button"], .wc, summary, label, #ptable tbody tr, .g-row, input[type="range"]';
+  document.addEventListener('pointerdown', function (e) {
+    var el = e.target.closest && e.target.closest(CLICKABLE); if (!el || el === pill || panel.contains(el)) return;
+    play('ui_click', .35, .95 + Math.random() * .15); buzz(6);
+    var g = G();
+    if (g && !reduce && el.tagName !== 'TR' && !el.classList.contains('g-row')) g.fromTo(el, { scale: .94 }, { scale: 1, duration: .55, ease: 'elastic.out(1, .38)', overwrite: 'auto', clearProps: 'scale' });
+  }, { passive: true });
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest && e.target.closest(CLICKABLE); if (!el || el === pill || panel.contains(el)) return;
+    var x = e.clientX || innerWidth / 2, y = e.clientY || innerHeight / 2;
+    pop(x, y, el.matches('.btn.hot, .vs-p') ? 18 : 8);
+    if (el.matches('.btn.hot, .vs-p')) play('ui_pop', .4);
+    if (el.matches('[data-share], [data-share-img], #g-share, #g-share-img')) {
+      var k = el.id || el.getAttribute('data-share') || el.getAttribute('data-share-img');
+      if (!S.shares[today + k]) { S.shares[today + k] = 1; save(); award(15, 'Shared', x, y); badge('social'); }
+    }
+  });
+})();

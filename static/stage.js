@@ -729,7 +729,7 @@ async function init() {
         goalInfo.crowd = true; const sx = goalInfo.s;
         camCut({ label: '', until: now + 1.6, fov: [40, 56], place(pos, look) { pos.set(sx * (HX - 5), 2.2, 9 + Math.sin(now) * .5); look.set(sx * (HX + 10), 4.6, 2); } });
       }
-      for (const p of all) { chase(p, null); p.cheer = false; p.v.maxSpeed = p.stun > now ? .8 : p.base; }
+      for (const p of all) { chase(p, null); p.cheer = (p.celebUntil || 0) > now; p.v.maxSpeed = p.stun > now ? .8 : p.base; }
 
       if (state === 'goal') {
         const k = now - stT, sc = teams[scorers];
@@ -876,6 +876,20 @@ async function init() {
       syncBall();
       rec.capture(now);
     });
+    // taps on the hero: the ball (or whoever has it) shoots, a teammate calls for a pass, the ref blows up
+    out.pokeables = () => [ball, ref.root, ...all.map((q) => q.root)];
+    out.poke = (obj, pt) => {
+      if (state !== 'play') return null;
+      if (obj === ball || (owner && obj === owner.root) || (pt && Math.hypot(pt.x - bp.x, pt.z - bp.z) < 2.2)) {
+        if (owner && !owner.gk && !owner.spot) { shoot(owner); return 'Shot!'; }
+        if (!owner) { const gx = (bp.x >= 0 ? 1 : -1) * HX, dx = gx - bp.x, dz = -bp.z, dd = Math.hypot(dx, dz) || 1; bv.set(dx / dd * 17, 4.5, dz / dd * 17); passer = null; sfx.kick(1, bp); return 'Boom!'; }
+        return null;
+      }
+      if (obj === ref.root) { sfx.whistle(1); ref.celebUntil = now + .8; return 'Ref!'; }
+      const p = all.find((q) => q.root === obj); if (!p) return null;
+      if (owner && owner !== p && owner.team === p.team && !owner.spot && !p.gk) { const lob = flat(P(owner), P(p)) > 17; strike(owner, P(p).x, P(p).z, lob); recv = p; recvT = now + 2.5; return 'Pass!'; }
+      p.celebUntil = now + 1.4; return p.cardName ? p.cardName + '!' : 'Hey!';
+    };
     // goal replay: cut to a slow-motion angle behind the goal or low on the touchline
     function startReplay(gi) {
       const behind = rnd() < .6, s = gi.s;
@@ -978,6 +992,13 @@ async function init() {
     let now = 0, last = 0, atk = 0, car = teams[0][9], st = 'run', stT = 0, side = 1, tackler = null, tacklerT = 0, ruckers = [];
     let scored2 = false, pTo = null, pDur = .4, tryZ = 0, kicker = null, kicked = false, kickT = 0, good = true, sPost = .6, aimZ = 0;
     car.v.position.set(2, 0, 2); car.passAt = 1.2;
+    out.pokeables = () => [ball, ...all.map((q) => q.root)];
+    out.poke = (obj, pt) => {
+      if (st !== 'run') return null;
+      if (obj === ball || obj === car.root || (pt && Math.hypot(pt.x - P(car).x, pt.z - P(car).z) < 2.5)) { car.broke = now + 1.8; return 'Line break!'; }
+      const p = all.find((q) => q.root === obj); if (!p) return null;
+      p.celebUntil = now + 1.4; return 'Hey!';
+    };
     // the card rides on whoever has the ball, like a broadcast player tag
     out.anchor = (ci, v) => (st === 'run' || st === 'pickup' ? v.set(P(car).x, 1.5, P(car).z) : v.set(bp.x, 1.5, bp.z));
     const ruck = new THREE.Vector3(), pf = new THREE.Vector3(), tryBall = new THREE.Vector3(), teeP = new THREE.Vector3(), kTo = new THREE.Vector3(), hv = new THREE.Vector3();
@@ -989,7 +1010,7 @@ async function init() {
       const A = teams[atk], D = teams[1 - atk], d = atk ? -1 : 1;
       busy.clear();
       for (const p of all) {
-        chase(p, null); p.cheer = false; p.bind = 0;
+        chase(p, null); p.cheer = (p.celebUntil || 0) > now; p.bind = 0;
         if (p.upAt && now > p.upAt) { p.downT = 0; p.upAt = 0; }
         p.v.maxSpeed = p.downT ? 0 : p.stun > now ? 1 : p.base;
         if (p.downT) { p.v.velocity.set(0, 0, 0); busy.add(p); setT(p, P(p).x, P(p).z); }
@@ -1299,7 +1320,8 @@ async function init() {
     updaters.push((t) => {
       const dt = Math.min(.05, t - lastT); lastT = t;
       cars.forEach((c) => {
-        const u = (c.u0 + t * c.speed + 10) % 1, u2 = (u + .003) % 1;
+        const boosting = (c.boost || 0) > t; c.prog = (c.prog || 0) + dt * c.speed * (boosting ? 1.75 : 1);
+        const u = (c.u0 + c.prog + 10) % 1, u2 = (u + .003) % 1;
         curve.getPointAt(u, pos); curve.getPointAt(u2, ahead);
         nrm.set(-(ahead.z - pos.z), 0, ahead.x - pos.x).normalize();
         const lane = c.lane + Math.sin(t * .7 + c.u0 * 20) * .5;
@@ -1313,6 +1335,7 @@ async function init() {
           if (t < c.spark + .35) { for (let k = 0; k < 3; k++) { w0.set((rnd() - .5) * .8, .05, -2.1); c.g.localToWorld(w0); glow.spawn({ x: w0.x, y: w0.y, z: w0.z, vx: back.x * (6 + rnd() * 6) + (rnd() - .5) * 3, vy: .5 + rnd() * 2, vz: back.z * (6 + rnd() * 6) + (rnd() - .5) * 3, g: 9, life: .25 + rnd() * .2, s0: .32, s1: .1, c: rnd() < .5 ? '#ffd27a' : '#ff9a3c' }); } }
           else c.spark = t + 2 + rnd() * 4;
         }
+        if (boosting) for (let k = 0; k < 3; k++) { w0.set((rnd() - .5) * .5, .45, -2.5); c.g.localToWorld(w0); glow.spawn({ x: w0.x, y: w0.y, z: w0.z, vx: back.x * 4 + (rnd() - .5), vy: .3, vz: back.z * 4 + (rnd() - .5), life: .4, s0: .9, s1: .1, c: rnd() < .5 ? '#c8f53c' : '#ff9a3c', a: .9 }); }
         if (rain && rnd() < .7) { w0.set((rnd() - .5) * 1.2, .3, -2.4); c.g.localToWorld(w0); smoke.spawn({ x: w0.x, y: w0.y, z: w0.z, vx: back.x * 2, vy: .6, vz: back.z * 2, drag: 1.2, life: .9, s0: .9, s1: 3.2, c: '#dde3e6', a: .2 }); }
       });
       // onboard camera every so often
@@ -1325,6 +1348,8 @@ async function init() {
       }
     });
     return {
+      pokeables: () => cars.map((c) => c.g),
+      poke: (obj) => { const c = cars.find((q) => q.g === obj); if (!c) return null; c.boost = lastT + 2.6; return 'DRS! Car ' + c.num; },
       cars: cars.map((c) => c.g), cardScale: .72, anchorRate: 16,
       anchor: (ci, v) => v.copy(cars[ci % cars.length].g.position).setY(.7),
       cards: { wide: [[20, 1]], narrow: [[1, 15]] },
@@ -1444,6 +1469,36 @@ async function init() {
     const [b, l] = wide ? cfg.cam.wide : cfg.cam.narrow; base.set(...b); look.set(...l);
   }
   layout(); addEventListener('resize', layout);
+
+  // ---------- taps on the 3D scene (every tap answers back)
+  {
+    const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), gp = new THREE.Vector3();
+    const ripples = [], ringGeo = new THREE.RingGeometry(.7, 1, 48);
+    const ripple = (p) => { const m = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xc8f53c, transparent: true, depthWrite: false, side: THREE.DoubleSide })); m.rotation.x = -Math.PI / 2; m.position.set(p.x, .06, p.z); scene.add(m); ripples.push({ m, t: 0 }); };
+    updaters.push((t, dt) => { for (let i = ripples.length - 1; i >= 0; i--) { const r = ripples[i]; r.t += dt; const k = r.t / .8; r.m.scale.setScalar(.5 + k * 3.5); r.m.material.opacity = 1 - k; if (k >= 1) { scene.remove(r.m); r.m.material.dispose(); ripples.splice(i, 1); } } });
+    const rootOf = (o, set) => { while (o) { if (set.has(o)) return o; o = o.parent; } return null; };
+    const hint = document.createElement('div'); hint.className = 'poke-hint'; hint.setAttribute('aria-hidden', 'true');
+    hint.textContent = SCENE === 'f1' ? 'Tap a car for a boost' : SCENE === 'rugby' ? 'Tap the ball carrier or the crowd' : 'Tap the ball, a player or the crowd';
+    if (!localStorage.getItem('ffg_poked') && !reduce) { canvas.parentElement.appendChild(hint); setTimeout(() => hint.classList.add('on'), 3500); }
+    canvas.addEventListener('pointerdown', (e) => {
+      if (replay || camOv.w > .5) return;
+      const r = canvas.getBoundingClientRect(); ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
+      ray.setFromCamera(ndc, camera);
+      const pokes = cfg.pokeables ? cfg.pokeables() : [], set = new Set(pokes), stands = new Set(standGroups.map((g) => g.grp));
+      const hits = ray.intersectObjects([...pokes, ...standGroups.map((g) => g.grp)], true);
+      let what = null, at = null;
+      for (const h of hits) {
+        const p = rootOf(h.object, set);
+        if (p) { what = cfg.poke(p, h.point); at = h.point; if (what) break; continue; }
+        const sg = rootOf(h.object, stands);
+        if (sg) { const g = standGroups.find((q) => q.grp === sg); roar(3, g.side); if (g.side !== .5) flares(g.side, 3); what = 'Crowd goes wild'; at = h.point; break; }
+      }
+      if (!what && ray.ray.intersectPlane(ground, gp)) { at = gp; what = cfg.poke && SCENE !== 'f1' ? cfg.poke(null, gp) : null; }
+      if (at) { ripple(at); for (let k = 0; k < 12; k++) glow.spawn({ x: at.x, y: at.y + .2, z: at.z, vx: (rnd() - .5) * 5, vy: 2 + rnd() * 3, vz: (rnd() - .5) * 5, g: 9, life: .5, s0: .45, s1: .1, c: k % 2 ? '#c8f53c' : '#ffffff', a: .9 }); }
+      if (hint.isConnected) { hint.classList.remove('on'); localStorage.setItem('ffg_poked', '1'); setTimeout(() => hint.remove(), 400); }
+      window.dispatchEvent(new CustomEvent('ffg:poke', { detail: { what: what || '', x: e.clientX, y: e.clientY } }));
+    });
+  }
 
   let mx = 0, my = 0;
   addEventListener('pointermove', (e) => { mx = e.clientX / innerWidth - .5; my = e.clientY / innerHeight - .5; });

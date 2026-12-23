@@ -25,7 +25,7 @@ OUT = os.path.join(ROOT, "site")
 DATA = os.path.join(ROOT, "data")
 STATE = os.path.join(ROOT, "state", "clashes.json")
 import hashlib as _h, pathlib as _p
-ASSET_V = _h.md5(b''.join((_p.Path(__file__).parent / 'static' / f).read_bytes() for f in ('style.css', 'app.js', 'stage.js', 'motion.js', 'scenes.js'))).hexdigest()[:8]
+ASSET_V = _h.md5(b''.join((_p.Path(__file__).parent / 'static' / f).read_bytes() for f in ('style.css', 'app.js', 'stage.js', 'motion.js', 'scenes.js', 'play.js'))).hexdigest()[:8]
 SITE_URL = "https://fantasyformguide.com"
 SITE_NAME = "Fantasy Form Guide"
 CONTACT_EMAIL = "hello@fantasyformguide.com"
@@ -321,7 +321,7 @@ gtag('js',new Date());gtag('config','{GA_ID}');
 {gsc}
 {ga}
 </head>
-<body class="{bodyclass}">
+<body class="{bodyclass}{" calm" if path in ("/fantasy-sites/", "/safer-gambling/") else ""}">
 <header class="top">
   <div class="shell top-in">
     <a class="logo" href="/"><span class="logo-mark">FFG</span><span class="logo-word">Fantasy<b>Form</b>Guide</span></a>
@@ -354,8 +354,15 @@ gtag('js',new Date());gtag('config','{GA_ID}');
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/ScrollTrigger.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/SplitText.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/lenis@1.3.4/dist/lenis.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/Flip.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/ScrambleTextPlugin.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/CustomEase.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/CustomWiggle.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/Physics2DPlugin.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js" defer></script>
 <script src="/static/app.js?v={ASSET_V}" defer></script>
 <script src="/static/motion.js?v={ASSET_V}" defer></script>
+<script src="/static/play.js?v={ASSET_V}" defer></script>
 <script type="module" src="/static/stage.js?v={ASSET_V}"></script>
 <script type="module" src="/static/scenes.js?v={ASSET_V}"></script>
 </body>
