@@ -346,6 +346,7 @@ addEventListener('unhandledrejection',function(e){{ffgErr('promise: '+(e.reason&
             {"@type": "WebSite", "@id": SITE_URL + "/#website", "name": SITE_NAME, "alternateName": "FFG", "url": SITE_URL + "/", "inLanguage": "en-GB"},
             {"@type": "Organization", "@id": SITE_URL + "/#org", "name": SITE_NAME, "url": SITE_URL + "/", "logo": SITE_URL + "/static/icon-512.png"}]}
         robots += f'<script type="application/ld+json">{json.dumps(site_ld)}</script>\n'
+        robots += "<meta name='impact-site-verification' value='d37c8a48-3b3e-493d-99b8-de27b56568db'>\n"
     return f"""<!DOCTYPE html>
 <html lang="en-GB"{poster}>
 <head>
