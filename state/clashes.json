@@ -66,6 +66,73 @@
     }
    ],
    "results": null
+  },
+  {
+   "gw": 18,
+   "deadline": "2026-12-29T18:00:00Z",
+   "pairs": [
+    {
+     "a": {
+      "id": 411,
+      "name": "Haaland",
+      "team": "MCI",
+      "pos": "FWD",
+      "proj": 6.19,
+      "own": 78.8,
+      "price": 159
+     },
+     "b": {
+      "id": 426,
+      "name": "B.Fernandes",
+      "team": "MUN",
+      "pos": "MID",
+      "proj": 5.59,
+      "own": 20.9,
+      "price": 117
+     }
+    },
+    {
+     "a": {
+      "id": 68,
+      "name": "Tavernier",
+      "team": "BOU",
+      "pos": "MID",
+      "proj": 5.07,
+      "own": 31.5,
+      "price": 68
+     },
+     "b": {
+      "id": 427,
+      "name": "Mbeumo",
+      "team": "MUN",
+      "pos": "MID",
+      "proj": 4.92,
+      "own": 10.9,
+      "price": 75
+     }
+    },
+    {
+     "a": {
+      "id": 40,
+      "name": "Rogers",
+      "team": "CHE",
+      "pos": "MID",
+      "proj": 4.88,
+      "own": 42.8,
+      "price": 80
+     },
+     "b": {
+      "id": 79,
+      "name": "Evanilson",
+      "team": "BOU",
+      "pos": "FWD",
+      "proj": 4.86,
+      "own": 26.0,
+      "price": 67
+     }
+    }
+   ],
+   "results": null
   }
  ]
 }
