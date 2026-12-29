@@ -140,6 +140,73 @@
     }
    ],
    "results": null
+  },
+  {
+   "gw": 19,
+   "deadline": "2027-01-01T18:30:00Z",
+   "pairs": [
+    {
+     "a": {
+      "id": 124,
+      "name": "Gro\u00df",
+      "team": "BHA",
+      "pos": "MID",
+      "proj": 6.2,
+      "own": 49.8,
+      "price": 64
+     },
+     "b": {
+      "id": 480,
+      "name": "Gibbs-White",
+      "team": "NFO",
+      "pos": "MID",
+      "proj": 5.73,
+      "own": 12.4,
+      "price": 79
+     }
+    },
+    {
+     "a": {
+      "id": 115,
+      "name": "De Cuyper",
+      "team": "BHA",
+      "pos": "DEF",
+      "proj": 6.05,
+      "own": 56.8,
+      "price": 58
+     },
+     "b": {
+      "id": 379,
+      "name": "Isak",
+      "team": "LIV",
+      "pos": "FWD",
+      "proj": 5.68,
+      "own": 17.9,
+      "price": 91
+     }
+    },
+    {
+     "a": {
+      "id": 346,
+      "name": "Calvert-Lewin",
+      "team": "LEE",
+      "pos": "FWD",
+      "proj": 5.62,
+      "own": 31.5,
+      "price": 65
+     },
+     "b": {
+      "id": 4,
+      "name": "Gabriel",
+      "team": "ARS",
+      "pos": "DEF",
+      "proj": 5.61,
+      "own": 31.3,
+      "price": 84
+     }
+    }
+   ],
+   "results": null
   }
  ]
 }
