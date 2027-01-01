@@ -214,6 +214,73 @@
     }
    ],
    "results": null
+  },
+  {
+   "gw": 20,
+   "deadline": "2027-01-05T18:00:00Z",
+   "pairs": [
+    {
+     "a": {
+      "id": 426,
+      "name": "B.Fernandes",
+      "team": "MUN",
+      "pos": "MID",
+      "proj": 5.66,
+      "own": 21.8,
+      "price": 118
+     },
+     "b": {
+      "id": 480,
+      "name": "Gibbs-White",
+      "team": "NFO",
+      "pos": "MID",
+      "proj": 5.24,
+      "own": 12.8,
+      "price": 79
+     }
+    },
+    {
+     "a": {
+      "id": 115,
+      "name": "De Cuyper",
+      "team": "BHA",
+      "pos": "DEF",
+      "proj": 5.21,
+      "own": 57.4,
+      "price": 59
+     },
+     "b": {
+      "id": 453,
+      "name": "Barnes",
+      "team": "NEW",
+      "pos": "MID",
+      "proj": 4.89,
+      "own": 31.4,
+      "price": 68
+     }
+    },
+    {
+     "a": {
+      "id": 124,
+      "name": "Gro\u00df",
+      "team": "BHA",
+      "pos": "MID",
+      "proj": 5.09,
+      "own": 49.5,
+      "price": 64
+     },
+     "b": {
+      "id": 40,
+      "name": "Rogers",
+      "team": "CHE",
+      "pos": "MID",
+      "proj": 4.87,
+      "own": 45.5,
+      "price": 82
+     }
+    }
+   ],
+   "results": null
   }
  ]
 }
