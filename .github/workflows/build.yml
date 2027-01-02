@@ -4,8 +4,12 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: "15 6 * * *"   # every morning (UTC)
-    - cron: "15 18 * * *"  # every evening, catches late team news before deadlines
+    # UTC, at odd minutes: GitHub often starts scheduled jobs hours late, so spread them through the day
+    - cron: "37 3 * * *"
+    - cron: "23 8 * * *"
+    - cron: "23 12 * * *"
+    - cron: "37 15 * * *"
+    - cron: "37 20 * * *"
   workflow_dispatch:
 
 permissions:
@@ -25,17 +29,31 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Cache past seasons
+        uses: actions/cache@v4
+        with:
+          path: data/past
+          key: fpl-past-v1
+      - name: Install model libraries
+        run: pip install --quiet lightgbm==4.7.0 pandas==3.1.2 numpy==2.6.0 scipy==1.18.1 scikit-learn==1.10.0
+      - name: Refresh models (points, team strength, minutes)
+        # if any model fails, build.py falls back to the hand-built formula for that part
+        continue-on-error: true
+        timeout-minutes: 25
+        run: python tools/refresh_models.py
       - name: Build site from live FPL data
         env:
           GA_ID: ${{ vars.GA_ID }}
           GSC_TOKEN: ${{ vars.GSC_TOKEN }}
+          TEAM_API: ${{ vars.TEAM_API }}
+          SIGNUP_URL: ${{ vars.SIGNUP_URL }}
         run: python build.py
-      - name: Save Captain Clash state
+      - name: Save Captain Clash state and projection history
         run: |
           git config user.name "ffg-builder"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add state/clashes.json
-          git diff --cached --quiet || (git commit -m "Update Captain Clash state [skip ci]" && git push)
+          git add state/clashes.json state/proj_history.json
+          git diff --cached --quiet || (git commit -m "Update game and projection history [skip ci]" && git pull --rebase -q && git push)
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
@@ -53,7 +71,7 @@ jobs:
   indexnow:
     # once a day, after the morning deploy, tell Bing and other IndexNow engines the pages have fresh numbers
     needs: deploy
-    if: github.event.schedule == '15 6 * * *' || github.event_name == 'workflow_dispatch'
+    if: github.event.schedule == '37 3 * * *' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

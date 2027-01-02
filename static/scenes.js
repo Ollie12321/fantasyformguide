@@ -522,7 +522,7 @@ async function init() {
       const ballM = std('#ffffff', { roughness: .35, flatShading: true, emissive: '#c8f53c', emissiveIntensity: 0 });
       const ball = new THREE.Mesh(new THREE.IcosahedronGeometry(.85, 1), ballM); ball.position.y = 1.15; ball.castShadow = true; scene.add(ball);
       const base = new THREE.Mesh(new RoundedBoxGeometry(2.6, .3, 2.6, 3, .08), std('#0b1a12', { roughness: .3, metalness: .2 })); base.position.y = .15; base.receiveShadow = true; scene.add(base);
-      const out = card({ top: 'Out comes', title: 'Projections', sub: 'Updated twice a day', col: '#0fa356' }, 2.6); out.position.set(-2.9, 1.6, 0); scene.add(out);
+      const out = card({ top: 'Out comes', title: 'Projections', sub: 'Updated every day', col: '#0fa356' }, 2.6); out.position.set(-2.9, 1.6, 0); scene.add(out);
       const N = small ? 70 : 140, im = new THREE.InstancedMesh(new THREE.BoxGeometry(.1, .1, .1), new THREE.MeshStandardMaterial({ roughness: .4 }), N);
       const cols = STEPS.map((x) => new THREE.Color(x[1])), cc = new THREE.Color(), o = new THREE.Object3D(), P = [];
       for (let i = 0; i < N; i++) { P.push({ a: rnd() * 6.28, r: .2 + rnd() * .9, y: 7.6 + rnd() * 7, v: 1.3 + rnd() * 1.2, s: rnd() * 6 }); im.setColorAt(i, cc.copy(cols[i % 4])); }

@@ -214,17 +214,14 @@
     if (g && !reduce) g.fromTo(el.querySelector('.xp-medal'), { rotateY: 0 }, { rotateY: 720, duration: 1.2, ease: 'power3.out', delay: .1 });
     setTimeout(function () { el.classList.remove('in'); setTimeout(function () { el.remove(); }, 500); }, 3800);
   }
+  // a small toast like the badges: never cover the page someone came to read
   function levelUp(i) {
-    var el = document.createElement('div'); el.className = 'xp-lvlup'; el.setAttribute('role', 'status');
-    el.innerHTML = '<div class="xp-lvlup-in"><small>Level up</small><b class="n">' + (i + 1) + '</b><h2>' + LEVELS[i][1] + '</h2><p>' + (LEVELS[i + 1] ? 'Next: ' + LEVELS[i + 1][1] + ' at ' + LEVELS[i + 1][0] + ' pts' : 'You made it to the top.') + '</p></div>';
-    body.appendChild(el); play('ui_levelup', .5); play('goal_roar', .32, 1, 3); swell(.2, 3); buzz([20, 60, 20, 60, 40]); celebrate();
-    var g = G();
-    if (g && !reduce) {
-      g.fromTo(el.querySelector('.xp-lvlup-in'), { scale: .4, rotate: -8, opacity: 0 }, { scale: 1, rotate: 0, opacity: 1, duration: .7, ease: 'back.out(2)' });
-      if (window.SplitText) { var sp = window.SplitText.create(el.querySelector('h2'), { type: 'chars' }); g.from(sp.chars, { yPercent: 120, opacity: 0, stagger: .03, duration: .5, ease: 'back.out(2)', delay: .25 }); }
-    }
-    var close = function () { el.classList.add('out'); setTimeout(function () { el.remove(); }, 400); };
-    el.addEventListener('click', close); setTimeout(close, 3200);
+    var el = document.createElement('div'); el.className = 'xp-toast xp-lv'; el.setAttribute('role', 'status');
+    el.innerHTML = '<span class="xp-medal">' + (i + 1) + '</span><div><small>Level up</small><b>' + LEVELS[i][1] + '</b><em>' + (LEVELS[i + 1] ? 'Next: ' + LEVELS[i + 1][1] + ' at ' + LEVELS[i + 1][0] + ' pts' : 'You made it to the top.') + '</em></div>';
+    body.appendChild(el); play('ui_levelup', .5); swell(.2, 3); buzz([20, 60, 20]);
+    setTimeout(function () { el.classList.add('in'); }, 30);
+    var close = function () { el.classList.remove('in'); setTimeout(function () { el.remove(); }, 500); };
+    el.addEventListener('click', close); setTimeout(close, 3400);
   }
   function challenge(k) {
     if (S.daily.day !== today) S.daily = { day: today, done: {} };

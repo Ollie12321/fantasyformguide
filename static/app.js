@@ -236,7 +236,7 @@
         .slice(0, 200).map(function (r) {
           return '<tr data-pi="' + r.i + '" data-flip-id="' + esc(r.s || r.name) + '"><td><b>' + (r.s ? '<a href="/players/' + r.s + '/">' + esc(r.name) + '</a>' : esc(r.name)) + '</b><small>' + esc(r.team) + ' · ' + r.pos + '</small></td><td>' + esc(r.fx) + '</td>' +
             '<td class="n">£' + (r.price / 10).toFixed(1) + 'm</td><td class="n">' + r.own.toFixed(1) + '%</td><td class="n">' + r.form.toFixed(1) + '</td>' +
-            '<td class="n">' + r.xgi90.toFixed(2) + '</td><td class="n">' + r.pts + '</td><td class="n"><b style="color:var(--lime);font-family:var(--led)">' + r.proj.toFixed(1) + '</b></td><td class="n">' + r.proj6.toFixed(1) + '</td></tr>';
+            '<td class="n">' + r.xgi90.toFixed(2) + '</td><td class="n">' + r.pts + '</td><td class="n"><b style="color:var(--green-d)">' + r.proj.toFixed(1) + '</b></td><td class="n">' + r.proj6.toFixed(1) + '</td></tr>';
         }).join('');
       if (state) F.from(state, { targets: tbody.querySelectorAll('tr'), duration: .55, ease: 'power3.inOut', stagger: .008, absolute: false, onEnter: function (els) { return window.gsap.fromTo(els, { opacity: 0, x: -20 }, { opacity: 1, x: 0, duration: .4, stagger: .01 }); }, onLeave: function (els) { return window.gsap.to(els, { opacity: 0, duration: .2 }); } });
     };
