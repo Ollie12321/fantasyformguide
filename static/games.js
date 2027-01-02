@@ -114,7 +114,17 @@ async function squad(el) {
   const POSES = ['GK', 'DEF', 'MID', 'FWD'];
   let S = { picks: { GK: [], DEF: [], MID: [], FWD: [] }, cap: 0, rated: '' };
   try { const o = JSON.parse(localStorage.getItem(KEY)); if (o && o.picks) { POSES.forEach((k) => { S.picks[k] = (o.picks[k] || []).filter((i) => byId.has(i) && byId.get(i).p === k).slice(0, LIM[k]); }); S.cap = byId.has(o.cap) ? o.cap : 0; S.rated = o.rated || ''; } } catch (e) {}
-  const save = () => { try { const m = {}; ids().forEach((i) => { const p = byId.get(i); m[i] = [p.c, p.t, p.p]; }); S.m = m; localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+  // a shared squad: /squad-builder/?t=<ids in base 36>_<captain>. It is shown without touching your own saved one.
+  const QS = new URLSearchParams(location.search), note = $('#sb-note'), mate = (QS.get('t') || '').match(/^([0-9a-z]{1,4}(?:-[0-9a-z]{1,4}){10,14})(?:_([0-9a-z]{1,4}))?$/);
+  let viewing = false;
+  if (mate) {
+    const pk = { GK: [], DEF: [], MID: [], FWD: [] };
+    [...new Set(mate[1].split('-').map((x) => parseInt(x, 36)))].forEach((i) => { const p = byId.get(i); if (p && pk[p.p].length < LIM[p.p]) pk[p.p].push(i); });
+    if (POSES.reduce((a, k) => a + pk[k].length, 0) >= 11) { viewing = true; S = { picks: pk, cap: byId.has(parseInt(mate[2], 36)) ? parseInt(mate[2], 36) : 0, rated: '' }; SH() && SH().track('challenge_open', { game: 'squad' }); }
+    else if (note) { note.hidden = false; note.textContent = 'That shared squad could not be loaded, so here is yours.'; }
+  }
+  const target = viewing ? 0 : Math.min(300, Math.max(0, parseFloat(QS.get('beat')) || 0));
+  const save = () => { if (viewing) return; try { const m = {}; ids().forEach((i) => { const p = byId.get(i); m[i] = [p.c, p.t, p.p]; }); S.m = m; localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
   const ids = (pk = S.picks) => [].concat(pk.GK, pk.DEF, pk.MID, pk.FWD);
   const spent = (pk = S.picks) => ids(pk).reduce((a, i) => a + byId.get(i).c, 0);
   const club = (t, pk = S.picks) => ids(pk).filter((i) => byId.get(i).t === t).length;
@@ -307,8 +317,12 @@ async function squad(el) {
   // ---- HUD
   const hudPts = $('#sb-pts'), hudBank = $('#sb-bank'), hudN = $('#sb-n'), bar = $('#sb-barf');
   let shownPts = 0;
+  const versus = (pts) => (pts > target + .05 ? `You beat your mate by ${(pts - target).toFixed(1)}` : pts < target - .05 ? `Your mate is ahead by ${(target - pts).toFixed(1)}` : 'Level with your mate');
   function hud() {
     const { pts } = score(), n = ids().length, left = BUDGET - spent();
+    if (note && viewing) {
+      note.hidden = false; note.innerHTML = `<span><b>A mate's squad: ${pts.toFixed(1)} projected points.</b> Your own squad is safe.</span><a class="btn hot" href="/squad-builder/?beat=${pts.toFixed(1)}">Build one to beat it</a>`;
+    } else if (note && target) { note.hidden = false; note.textContent = n === 15 ? versus(pts) + '.' : `Squad to beat: ${target.toFixed(1)} projected points. Pick all 15 to settle it.`; }
     const g = G(); const o = { v: shownPts };
     if (g && !reduce) g.to(o, { v: pts, duration: .8, ease: 'power3.out', onUpdate: () => { hudPts.textContent = o.v.toFixed(1); } }); else hudPts.textContent = pts.toFixed(1);
     if (g && pts > shownPts + .05 && !reduce) g.fromTo(hudPts, { scale: 1.25 }, { scale: 1, duration: .6, ease: 'elastic.out(1,.4)' });
@@ -338,7 +352,9 @@ async function squad(el) {
     if (w) { toast(w); const g = G(); if (g) g.fromTo(li, { x: -8 }, { x: 0, duration: .5, ease: 'elastic.out(1,.3)' }); return; }
     add(p, li);
   });
+  const locked = () => { if (viewing) toast('This is a mate\'s squad. Build your own to make changes'); return viewing; };
   function add(p, from, quiet) {
+    if (locked()) return;
     S.picks[p.p].push(p.i); save(); sync(p.i); if (!quiet) { hud(); renderList(); }
     const r = from && from.getBoundingClientRect ? from.getBoundingClientRect() : null;
     if (!quiet) { FX().play('ui_pop', .35, 1.1); dispatchEvent(new CustomEvent('ffg:poke', { detail: { what: 'Signed ' + p.n, x: r ? r.left + r.width / 2 : null, y: r ? r.top : null } })); }
@@ -346,6 +362,7 @@ async function squad(el) {
     if (!quiet && ids().length === 15) setTimeout(reveal, 900);
   }
   function remove(id) {
+    if (locked()) return;
     const p = byId.get(id); S.picks[p.p] = S.picks[p.p].filter((i) => i !== id); if (S.cap === id) S.cap = 0; save(); sync(); hud(); renderList(); FX().play('ui_whoosh', .3);
   }
   function punch() { const g = G(); if (!g || reduce) return; const o = { f: 38 }; g.timeline().to(o, { f: 35.5, duration: .18, ease: 'power2.out', onUpdate: () => { camera.fov = o.f; camera.updateProjectionMatrix(); } }).to(o, { f: 38, duration: .7, ease: 'elastic.out(1,.5)', onUpdate: () => { camera.fov = o.f; camera.updateProjectionMatrix(); } }); }
@@ -377,20 +394,27 @@ async function squad(el) {
   menu.addEventListener('click', (e) => {
     const b = e.target.closest('button[data-a]'); if (!b) return; const id = +menu.dataset.id; menu.hidden = true;
     if (b.dataset.a === 'rm') remove(id);
-    if (b.dataset.a === 'cap') { S.cap = id; save(); sync(); hud(); const o = slots.get('p' + id); if (o) o.cheer = T + 2; FX().play('ui_coin', .4); FX().pop && FX().pop(e.clientX, e.clientY, 30, true); toast(byId.get(id).n + ' wears the armband'); }
+    if (b.dataset.a === 'cap' && !locked()) { S.cap = id; save(); sync(); hud(); const o = slots.get('p' + id); if (o) o.cheer = T + 2; FX().play('ui_coin', .4); FX().pop && FX().pop(e.clientX, e.clientY, 30, true); toast(byId.get(id).n + ' wears the armband'); }
   });
   document.addEventListener('pointerdown', (e) => { if (!menu.hidden && !menu.contains(e.target) && e.target !== cv) menu.hidden = true; });
 
   // ---- buttons
   let busy = false;
   $('#sb-auto').addEventListener('click', () => {
-    if (busy) return; busy = true; menu.hidden = true;
+    if (busy || locked()) return; busy = true; menu.hidden = true;
     const pk = autoPick(); S.picks = { GK: [], DEF: [], MID: [], FWD: [] }; S.cap = 0; sync(); hud(); renderList();
     const order = POSES.flatMap((pos) => pk[pos].map((i) => byId.get(i)));
     order.forEach((p, k) => setTimeout(() => { add(p, null, true); FX().play('ui_click', .25, .9 + k * .04); if (k === order.length - 1) { hud(); renderList(); busy = false; setTimeout(reveal, 1000); } else hud(); }, reduce ? 0 : 140 + k * 120));
   });
-  $('#sb-clear').addEventListener('click', () => { S.picks = { GK: [], DEF: [], MID: [], FWD: [] }; S.cap = 0; save(); sync(); hud(); renderList(); FX().play('ui_whoosh', .3); });
-  $('#sb-share').addEventListener('click', () => {
+  $('#sb-clear').addEventListener('click', () => { if (locked()) return; S.picks = { GK: [], DEF: [], MID: [], FWD: [] }; S.cap = 0; save(); sync(); hud(); renderList(); FX().play('ui_whoosh', .3); });
+  const squadPath = (base) => `${base}?t=${ids().map((i) => i.toString(36)).join('-')}_${score().cap.toString(36)}`;
+  const shareSquad = () => {
+    const sh = SH(); if (!sh) return;
+    if (ids().length < 11) { toast('Pick at least 11 players first'); return; }
+    sh.link(viewing ? `Rate this FPL squad: ${score().pts.toFixed(1)} projected points. Can you beat it?` : `Rate my FPL squad: ${score().pts.toFixed(1)} projected points for Gameweek ${D.gw}. Can you beat it?`, squadPath('/squad/'), 'squad');
+  };
+  $('#sb-share').addEventListener('click', shareSquad);
+  $('#sb-pic').addEventListener('click', () => {
     const sh = SH(); if (!sh) return;
     const sc = score(), L = sc.L, n = ids().length;
     if (n < 11) { toast('Pick at least 11 players first'); return; }
@@ -410,7 +434,7 @@ async function squad(el) {
       g.fillStyle = '#66786d'; g.font = F(700, 26); g.textAlign = 'center';
       g.fillText('Bench: ' + L.bench.filter((s) => s.id).map((s) => byId.get(s.id).n).join(', '), Wd / 2, 1110); g.textAlign = 'left';
     } });
-    sh.shareImage(c, `My FPL XI for Gameweek ${D.gw}: ${sc.pts.toFixed(1)} projected points. Build yours: https://fantasyformguide.com/squad-builder/`, 'ffg-squad.png');
+    sh.shareImage(c, `My FPL XI for Gameweek ${D.gw}: ${sc.pts.toFixed(1)} projected points. Beat it: https://fantasyformguide.com${squadPath('/squad/')}`, 'ffg-squad.png');
   });
   soundChip($('.sb-tools', el));
 
@@ -419,7 +443,7 @@ async function squad(el) {
     if (ids().length !== 15 || $('.sb-rate', stage)) return;
     const { pts } = score(), r = rating(pts), day = new Date().toDateString();
     const ov = document.createElement('div'); ov.className = 'sb-rate';
-    ov.innerHTML = `<div><i>Squad rating</i><b>0</b><em>${grade(r)}</em><p>${pts.toFixed(1)} projected points this gameweek</p><button class="btn hot" type="button">Lovely</button></div>`;
+    ov.innerHTML = `<div><i>Squad rating</i><b>0</b><em>${grade(r)}</em><p>${pts.toFixed(1)} projected points this gameweek${target ? `<br>${versus(pts)}` : ''}</p><div class="sb-rate-b"><button class="btn hot" type="button" data-link-share>Share my squad</button><button class="btn ghost" type="button" data-ok>Done</button></div></div>`;
     stage.appendChild(ov);
     const num = $('b', ov), g = G();
     if (g && !reduce) { const o = { v: 0 }; g.fromTo(ov.firstChild, { scale: .6, opacity: 0 }, { scale: 1, opacity: 1, duration: .6, ease: 'back.out(1.8)' }); g.to(o, { v: r, duration: 1.6, ease: 'power2.out', delay: .2, onUpdate: () => { num.textContent = Math.round(o.v); }, onComplete: () => { FX().celebrate && FX().celebrate(); FX().play('ui_levelup', .45); } }); if (window.ScrambleTextPlugin) g.from($('em', ov), { duration: 1.4, delay: .4, scrambleText: { text: grade(r), chars: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', speed: .5 } }); }
@@ -427,7 +451,7 @@ async function squad(el) {
     slots.forEach((o) => { if (o.f) o.cheer = T + 2.4; });
     let paid = false; const pay = () => { if (paid) return; paid = true; if (S.rated !== day) { S.rated = day; save(); game({ pts: 30, why: 'Squad complete', badge: 'gaffer' }); } };
     const close = () => { pay(); if (g) g.to(ov, { opacity: 0, duration: .25, onComplete: () => ov.remove() }); else ov.remove(); };
-    $('button', ov).addEventListener('click', close); ov.addEventListener('click', (e) => { if (e.target === ov) close(); }); setTimeout(pay, 7000);
+    $('[data-link-share]', ov).addEventListener('click', shareSquad); $('[data-ok]', ov).addEventListener('click', close); ov.addEventListener('click', (e) => { if (e.target === ov) close(); }); setTimeout(pay, 7000);
   }
 
   W.onResize(); sync(); hud(); renderList();
@@ -482,7 +506,7 @@ async function lights(el) {
 // ================================================================ PENALTY SHOOTOUT (Rapier)
 async function penalty(el) {
   await three();
-  const cv = $('canvas', el), msg = $('.pk-msg', el), dots = $$('.pk-dots i', el), again = $('.pk-again', el), shareB = $('.pk-share', el);
+  const cv = $('canvas', el), msg = $('.pk-msg', el), dots = $$('.pk-dots i', el), again = $('.pk-again', el), shareB = $('.pk-share', el), dareB = $('.pk-dare', el);
   soundChip($('.pk-foot', el));
   const W = mini(cv, { fov: 40 }), { scene, camera } = W;
   scene.fog = new THREE.Fog(0xcfe3d2, 40, 90);
@@ -551,6 +575,16 @@ async function penalty(el) {
   const DKEY = 'ffg_pk_daily', dailyOn = el.hasAttribute('data-daily');
   const dailyDone = () => { try { const d = JSON.parse(localStorage.getItem(DKEY) || 'null'); return d && d.day === dayNo ? d : null; } catch (e) { return null; } };
   let daily = dailyOn && !dailyDone();
+  // a mate's score to beat: /penalties/?beat=4&d=<daily number>. Your first five kicks settle it, practice does not.
+  const QS = new URLSearchParams(location.search), beat = dailyOn && /^[0-5]$/.test(QS.get('beat') || '') ? +QS.get('beat') : -1;
+  let settled = false; const vsEl = document.createElement('div');
+  const verdict = (n) => { if (beat < 0 || settled) return; settled = true; vsEl.innerHTML = `${n > beat ? 'You win' : n < beat ? 'Your mate wins' : 'All square'}: you scored <b>${n}</b>, they scored <b>${beat}</b>.`; };
+  if (beat >= 0) {
+    const old = QS.get('d') && +QS.get('d') !== dayNo, dd = dailyDone();
+    vsEl.className = 'vs-note'; vsEl.innerHTML = `Your mate scored <b>${beat} out of 5</b>${old ? " on a different day's shootout" : ''}. Beat it.`;
+    el.insertBefore(vsEl, el.firstChild); SH() && SH().track('challenge_open', { game: 'penalties' });
+    if (dd) verdict(dd.shots.filter(Boolean).length);
+  }
   const seeded = (n) => { let a = (dayNo * 2654435761 + n * 40503) >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
   const modeEl = $('.pk-mode', el);
   const showMode = () => {
@@ -602,7 +636,7 @@ async function penalty(el) {
       msg.className = 'pk-msg ' + (n >= 4 ? 'good' : ''); msg.textContent = `${n} out of 5. ` + (n === 5 ? 'Perfect. Ice cold.' : n >= 4 ? 'Shootout winner.' : n >= 3 ? 'Not bad at all.' : 'The keeper had your number.') + (pb && prev ? ' New best!' : prev && !pb ? ` Your best: ${Math.max(prev, n)}/5.` : '');
       if (pb && prev) game({ pts: 10, why: 'New best' });
       if (daily) { localStorage.setItem(DKEY, JSON.stringify({ day: dayNo, shots })); daily = false; game({ pts: 15, why: 'Daily shootout', badge: 'regular' }); msg.textContent = `Daily #${dayNo}: ${n}/5. ` + msg.textContent.split('. ').slice(1).join('. '); again.textContent = 'Practice mode'; }
-      again.hidden = false; shareB.hidden = false; if (n === 5) { FX().celebrate && FX().celebrate(); game({ pts: 25, why: 'Five from five', badge: 'clinical' }); }
+      again.hidden = false; shareB.hidden = false; dareB.hidden = false; verdict(n); if (n === 5) { FX().celebrate && FX().celebrate(); game({ pts: 25, why: 'Five from five', badge: 'clinical' }); }
       return;
     }
     reset(); st = 'aim'; msg.className = 'pk-msg'; msg.textContent = `Penalty ${shots.length + 1} of 5. Pick your spot.`;
@@ -612,7 +646,11 @@ async function penalty(el) {
     if (bBody) { bBody.setTranslation({ x: SPOT.x, y: SPOT.y, z: SPOT.z }, true); bBody.setLinvel({ x: 0, y: 0, z: 0 }, true); bBody.setAngvel({ x: 0, y: 0, z: 0 }, true); }
     ball.position.copy(SPOT); aim.visible = true; netPos.array.set(net0); netPos.needsUpdate = true; ripple = null;
   }
-  again.addEventListener('click', () => { showMode(); shots = []; dots.forEach((d) => { d.className = ''; }); again.hidden = true; shareB.hidden = true; reset(); st = 'aim'; msg.className = 'pk-msg'; msg.textContent = 'Penalty 1 of 5. Pick your spot.'; });
+  again.addEventListener('click', () => { showMode(); shots = []; dots.forEach((d) => { d.className = ''; }); again.hidden = true; shareB.hidden = true; dareB.hidden = true; reset(); st = 'aim'; msg.className = 'pk-msg'; msg.textContent = 'Penalty 1 of 5. Pick your spot.'; });
+  dareB.addEventListener('click', () => {
+    const n = shots.filter(Boolean).length, d = dailyDone(), today = d && d.shots.join() === shots.join();
+    SH() && SH().link(today ? `Daily Shootout #${dayNo}: ${n}/5 ${shots.map((x) => (x ? '⚽' : '❌')).join('')} Same keeper for you today. Beat that?` : `I scored ${n}/5 in the penalty shootout. Your go.`, `/penalties/c/${n}/${today ? `?d=${dayNo}` : ''}`, 'penalties');
+  });
   shareB.addEventListener('click', () => {
     const sh = SH(); if (!sh) return; const n = shots.filter(Boolean).length;
     const c = sh.drawCard({ kicker: dailyDone() && dailyDone().shots.join() === shots.join() ? `Daily Shootout #${dayNo}` : 'Penalty shootout', title: n === 5 ? 'Ice cold' : n >= 4 ? 'Winner' : 'Shootout', score: `${n}/5`, url: 'fantasyformguide.com', draw: (g, F, Wd) => {

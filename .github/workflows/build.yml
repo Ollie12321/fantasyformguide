@@ -41,6 +41,10 @@ jobs:
         continue-on-error: true
         timeout-minutes: 25
         run: python tools/refresh_models.py
+      - name: Install the picture library (preview images for shared links)
+        # without it the site still builds, with plain preview images
+        continue-on-error: true
+        run: pip install --quiet pillow==13.0.0
       - name: Build site from live FPL data
         env:
           GA_ID: ${{ vars.GA_ID }}

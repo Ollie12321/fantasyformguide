@@ -291,8 +291,8 @@
     var x = e.clientX || innerWidth / 2, y = e.clientY || innerHeight / 2;
     pop(x, y, el.matches('.btn.hot, .vs-p') ? 18 : 8);
     if (el.matches('.btn.hot')) { play('whistle', .11, 1.06, .5); swell(.1, 1); } else if (el.matches('.vs-p')) play('ui_pop', .4);
-    if (el.matches('[data-share], [data-share-img], #g-share, #g-share-img')) {
-      var k = el.id || el.getAttribute('data-share') || el.getAttribute('data-share-img');
+    if (el.matches('[data-share], [data-share-img], [data-link-share], #g-share, #g-share-img, #sb-share')) {
+      var k = el.id || el.getAttribute('data-share') || el.getAttribute('data-share-img') || el.getAttribute('data-dare') || location.pathname;
       if (!S.shares[today + k]) { S.shares[today + k] = 1; save(); award(15, 'Shared', x, y); badge('social'); }
     }
   });

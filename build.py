@@ -3,12 +3,14 @@
 
 Pulls the public FPL data, runs an expected-points model, keeps the
 Captain Clash game state in state/clashes.json and writes the site to ./site.
-No third-party packages needed.
+No third-party packages needed (Pillow, if installed, draws the preview pictures for shared links).
 
 Usage:  python3 build.py            (fetches live data)
         python3 build.py --cache    (reuses data/*.json if present)
 """
 import html
+import io
+import itertools
 import json
 import math
 import os
@@ -346,8 +348,8 @@ def signup_form():
     if not SIGNUP_URL:
         return ""
     return f"""<section class="panel rv mail" id="email"><div><h2>Picks before every deadline</h2><p class="muted">One free email a gameweek: captains, differentials and price changes. Unsubscribe any time.</p></div>
-<form action="{esc(SIGNUP_URL)}" method="post" target="_blank" rel="noopener"><input type="email" name="email" placeholder="you@example.com" aria-label="Email address" autocomplete="email" required><button class="btn hot" type="submit">Send me the picks</button></form>
-<p class="muted">We use your address only for this email. See our <a href="/privacy/">privacy page</a>.</p></section>
+<form action="{esc(SIGNUP_URL)}" method="post" target="_blank" rel="noopener"><input type="email" name="email" placeholder="you@example.com" aria-label="Email address" autocomplete="email" required><input type="hidden" name="embed" value="1"><button class="btn hot" type="submit">Send me the picks</button></form>
+<p class="muted">Check your inbox afterwards to confirm. We use your address only for this email. See our <a href="/privacy/">privacy page</a>.</p></section>
 """
 
 
@@ -403,6 +405,114 @@ def sport_bar(path):
     return f'<div class="sports"><div class="shell sports-in" role="navigation" aria-label="Sport">{pills}</div></div>'
 
 
+# ================================================================ sharing
+OG = {}  # page path -> its own preview picture (address); other pages use the plain one for their sport
+# pages with a share button under the heading, and the message it sends
+SHARE_TEXT = {
+    "/captains/": "Who gets your armband this week? These are the top 25 captain picks:",
+    "/players/": "Projected FPL points for every player this gameweek:",
+    "/fixtures/": "Which teams have the best FPL fixtures coming up:",
+    "/gameweek-preview/": "FPL gameweek preview, with captains, fixtures and differentials:",
+    "/transfer-planner/": "This works out your best FPL transfers, hits included:",
+    "/chip-planner/": "When to play your FPL chips:",
+    "/price-changes/": "FPL players who could rise or fall in price tonight:",
+    "/minutes/": "FPL rotation risks. Anyone in your team on here?",
+    "/match-predictions/": "Win and clean sheet chances for every match this gameweek:",
+}
+
+
+def share_button(text, cls="chip"):
+    return f'<button class="{cls} share-b" type="button" data-link-share="{esc(text)}">Share</button>'
+
+
+def build_og(players, pool, teams, clashes, gw):
+    """Draw a preview picture for each page and challenge link. Without Pillow the site still builds."""
+    try:
+        import og_images as og
+    except ImportError as e:
+        print("og images skipped:", e)
+        return
+    folder = os.path.join(OUT, "static", "og", "p")
+    os.makedirs(folder, exist_ok=True)
+
+    def save(path, im):
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=80, optimize=True)
+        name = (path.strip("/").replace("/", "_") or "home") + ".jpg"
+        with open(os.path.join(folder, name), "wb") as fh:
+            fh.write(buf.getvalue())
+        OG[path] = f"{SITE_URL}/static/og/p/{name}?v={_h.md5(buf.getvalue()).hexdigest()[:8]}"
+
+    kits = {t["short_name"]: kit_for(t["short_name"]) for t in teams.values()}
+    for p in players:
+        if p.get("slug"):
+            save(f"/players/{p['slug']}/", og.player(p, kits[p["team"]], gw))
+    cap = og.captains(pool, kits, gw)
+    save("/captains/", cap)
+    save("/gameweek-preview/", cap)
+    g = f"FPL · Gameweek {gw}"
+    for path, *a in [
+        ("/", g, "Captains, picks", "and differentials", "Projected points for every player, planning tools and daily games"),
+        ("/players/", g, "Every player,", "projected", "Sort by points, price, form and ownership"),
+        ("/fixtures/", g, "Who has the", "easiest run?", "The next six gameweeks, rated for every team"),
+        ("/transfer-planner/", g, "Your best", "transfers", "Pick your squad and see the moves worth making, hits included"),
+        ("/chip-planner/", g, "When to play", "your chips", "Bench Boost, Free Hit and Triple Captain"),
+        ("/price-changes/", "FPL · Tonight", "Who rises,", "who falls", "Predicted FPL price changes"),
+        ("/minutes/", g, "Nailed or", "rotation risk?", "The chance each player starts"),
+        ("/match-predictions/", g, "Match", "predictions", "Win and clean sheet chances for every game"),
+        ("/model-accuracy/", "Checked against real points", "How good are", "our numbers?", "Two seasons of projections, marked"),
+        ("/squad-builder/", "Free tool", "Build your", "best 15", "£100m, three per club, on a 3D pitch"),
+        ("/squad/", "FPL Squad Builder", "Rate my", "squad", "See my 15, then build one that beats it", "Open my squad"),
+        ("/guess/", "New every day", "Guess", "the player", "One mystery Premier League player, six guesses", "Play free"),
+        ("/penalties/", "New every day", "Daily", "shootout", "Five penalties, same keeper for everyone", "Play free"),
+        ("/games/", "No sign-up", "Free football,", "rugby and F1 games", "Play on your phone in a minute", "Play free"),
+    ]:
+        save(path, og.title(*a))
+    for c in clashes["gws"]:
+        if c["gw"] == gw:
+            save("/captain-clash/", og.clash(c["pairs"], kits, gw))
+        for code in clash_codes(c):
+            save(f"/captain-clash/c/{c['gw']}-{code}/", og.clash(c["pairs"], kits, c["gw"], code))
+    for n in range(6):
+        save(f"/penalties/c/{n}/", og.score("Daily penalty shootout", f"{n}/5", "Beat that" if n else "Surely you can beat that", "Take your five"))
+    for n in range(1, 7):
+        save(f"/guess/c/{n}/", og.score("Guess the player", f"{n}/6", "Can you get it quicker?" if n > 1 else "First guess. Match that?", "Play free"))
+    save("/guess/c/x/", og.score("Guess the player", "X/6", "It beat me. Can you get it?", "Play free", og.ORANGE))
+
+
+def clash_codes(c):
+    return ["".join(x) for x in itertools.product("ab", repeat=len(c["pairs"]))] if c["pairs"] else []
+
+
+def build_challenges(clashes):
+    """Landing pages for challenge links. Chat apps read the title and picture here; people go straight on to the game.
+    Not in the sitemap, and no og:url, so apps keep the part of the address after the question mark."""
+    def stub(path, dest, title, desc):
+        img = OG.get(path) or f"{SITE_URL}/static/og/football.jpg?v={ASSET_V}"
+        full = os.path.join(OUT, path.strip("/"))
+        os.makedirs(full, exist_ok=True)
+        with open(os.path.join(full, "index.html"), "w") as fh:
+            fh.write(f"""<!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{esc(title)}</title><meta name="robots" content="noindex"><meta name="description" content="{esc(desc)}">
+<meta property="og:title" content="{esc(title)}"><meta property="og:description" content="{esc(desc)}"><meta property="og:site_name" content="{SITE_NAME}">
+<meta property="og:type" content="website"><meta property="og:image" content="{img}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="{img}">
+<script>(function(){{var d={json.dumps(dest)},q=location.search.slice(1);location.replace(d+(q?(d.indexOf('?')<0?'?':'&')+q:''))}})()</script></head>
+<body style="font-family:sans-serif;padding:2rem"><a href="{esc(dest)}">{esc(title)}</a></body></html>""")
+
+    for c in clashes["gws"]:
+        for code in clash_codes(c):
+            names = ", ".join(pr[s]["name"] for pr, s in zip(c["pairs"], code))
+            stub(f"/captain-clash/c/{c['gw']}-{code}/", f"/captain-clash/?vs={c['gw']}-{code}", f"Beat my Gameweek {c['gw']} calls", f"I've gone {names}. Make your three calls and see who's right. Free, no sign-up.")
+    for n in range(6):
+        stub(f"/penalties/c/{n}/", f"/penalties/?beat={n}", f"I scored {n}/5. Beat that", "Five penalties, the same keeper for everyone today. Free, no sign-up.")
+    for n in range(1, 7):
+        stub(f"/guess/c/{n}/", f"/guess/?beat={n}", f"I got the mystery player in {n}. Can you?", "A new Premier League player every day, six guesses. Free, no sign-up.")
+    stub("/guess/c/x/", "/guess/?beat=x", "The mystery player beat me. Can you get it?", "A new Premier League player every day, six guesses. Free, no sign-up.")
+    stub("/squad/", "/squad-builder/", "Rate my FPL squad", "See my 15 on the pitch, then build one that beats it. Free, no sign-up.")
+
+
 def page(path, title, desc, body, bodyclass=""):
     def nav_item(item):
         a, b = item
@@ -430,7 +540,14 @@ addEventListener('unhandledrejection',function(e){{ffgErr('promise: '+(e.reason&
     m = re.search(r'id="stage" data-scene="(\w+)"', body)
     poster = f' data-poster="{m.group(1)}"' if m else ""
     sport = "rugby" if path.startswith("/six-nations/") else "f1" if path.startswith("/f1/") else "football"
-    og = f"{SITE_URL}/static/og/{sport}.jpg?v={ASSET_V}"
+    og = OG.get(path) or f"{SITE_URL}/static/og/{sport}.jpg?v={ASSET_V}"
+    if path in SHARE_TEXT:
+        # the share button sits beside the "Updated" stamp in the heading
+        body, n = re.subn(r'(<span class="stamp">[^<]*</span>)', lambda m: m.group(1) + share_button(SHARE_TEXT[path]), body, count=1)
+        if not n:
+            body, n = re.subn(r'(<p class="lede">.*?</p>)', lambda m: m.group(1) + share_button(SHARE_TEXT[path]), body, count=1, flags=re.S)
+        if not n:
+            print("no place for a share button on", path)
     robots = '<meta name="robots" content="noindex">\n' if path == "/404.html" else ""
     if path == "/":
         site_ld = {"@context": "https://schema.org", "@graph": [
@@ -454,7 +571,7 @@ addEventListener('unhandledrejection',function(e){{ffgErr('promise: '+(e.reason&
 <meta property="og:image" content="{og}">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="{SITE_NAME}">
+<meta property="og:image:alt" content="{esc(title)}">
 <meta property="og:locale" content="en_GB">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="{esc(title)}">
@@ -696,7 +813,7 @@ def build_player_pages(write, page, players, pool, teams, future_gws, team_fx, g
     <h1>{esc(p['full'])}</h1>
     <p class="lede">{esc(p['name'])} costs {price(p['price'])} in Fantasy Premier League and is owned by {p['own']:.1f}% of managers. Our model projects {p['proj']:.1f} points for Gameweek {gw}, ranked {rk} of {n_pos} {POS_LONG[p['pos']].lower()}.</p>
     <span class="verdict {vcls}">{verdict}</span>
-    <div class="pl-act" data-me='{esc(json.dumps(me, separators=(",", ":")))}'><button class="btn hot" type="button" data-pl="add">Add to my squad</button><button class="btn ghost" type="button" data-pl="cap">Make him my captain</button></div>
+    <div class="pl-act" data-me='{esc(json.dumps(me, separators=(",", ":")))}'><button class="btn hot" type="button" data-pl="add">Add to my squad</button><button class="btn ghost" type="button" data-pl="cap">Make him my captain</button>{share_button(f"{p['name']}: {p['proj']:.1f} projected points for Gameweek {gw}. In or out?", "btn ghost")}</div>
   </div>
 </section>
 <section class="ptiles">{tiles}</section>
@@ -884,6 +1001,9 @@ def build(cache=False):
     os.makedirs(OUT)
     shutil.copytree(os.path.join(ROOT, "static"), os.path.join(OUT, "static"))
     pages = []
+    OG.clear()
+    build_og(players, pool, teams, clashes, gw)
+    build_challenges(clashes)
 
     def write(path, content):
         full = os.path.join(OUT, "404.html") if path == "/404.html" else os.path.join(OUT, path.strip("/"), "index.html")
@@ -1069,6 +1189,7 @@ def build(cache=False):
                      "o": p["own"], "s": p.get("slug", ""), "d": 1 if (p["chance"] is not None and p["chance"] < 75) else 0} for p in sbp]}
     body = page_head(f"Free tool · Gameweek {gw}", "Squad <em>Builder</em>",
                      "Build your 15 on a 3D pitch: £100m, three per club, best XI picked for you. Tap a player to make him captain.") + f"""
+<div class="vs-note" id="sb-note" hidden></div>
 <section class="sb" data-game="squad">
  <div class="sb-stage"><canvas id="sbc" aria-label="Your squad on a 3D pitch"></canvas>
   <div class="sb-hud">
@@ -1076,7 +1197,7 @@ def build(cache=False):
    <div class="sb-stat"><i>In the bank</i><b id="sb-bank">£100.0m</b><span class="sb-bar"><span id="sb-barf"></span></span></div>
    <div class="sb-stat"><i>Squad</i><b id="sb-n">0/15</b></div>
   </div>
-  <div class="sb-tools"><button class="btn hot" id="sb-auto">Auto-pick</button><button class="btn ghost" id="sb-share">Share squad</button><button class="chip" id="sb-clear">Clear</button></div>
+  <div class="sb-tools"><button class="btn hot" id="sb-auto">Auto-pick</button><button class="btn ghost" id="sb-share">Share squad</button><button class="chip" id="sb-pic" data-share-img="squad">Picture</button><button class="chip" id="sb-clear">Clear</button></div>
   <div class="sb-menu" id="sb-menu" hidden></div>
  </div>
  <aside class="sb-pick panel">
@@ -1278,7 +1399,7 @@ document.querySelectorAll('[data-st]').forEach(function(e){e.textContent=st[e.ge
 <section class="panel"><h2>Analytics</h2><p>If you accept analytics cookies, we use Google Analytics to count visits and see which pages are useful. It records things like pages viewed, device type and rough location (city level). It does not tell us who you are. If you decline, analytics stays off.</p>
 <p><button class="chip" id="reset-consent">Change cookie choice</button></p></section>
 <section class="panel"><h2>Games</h2><p>Captain Clash calls and Guess the Player streaks are stored only in your browser's local storage. We never see them.</p>{"<p>If you load your FPL team by ID, the number goes through our own small service to the public FPL site to fetch your squad. We do not keep it: it is saved only in your browser.</p>" if TEAM_API else ""}</section>
-<section class="panel"><h2>Email</h2><p>If you email us, we use your address only to reply. When our weekly picks email launches, you will only get it if you sign up, with an unsubscribe link in every email.</p></section>
+<section class="panel"><h2>Email</h2><p>If you email us, we use your address only to reply. {"Our picks email is optional. If you sign up, Buttondown, the newsletter service we use, stores your address and sends the emails for us. We use it only for the picks email. You confirm by email first, and every email has an unsubscribe link. To have your address deleted, email us. See <a href=\"https://buttondown.com/legal/privacy\" rel=\"noopener\" target=\"_blank\">Buttondown's privacy policy</a>." if SIGNUP_URL else "When our weekly picks email launches, you will only get it if you sign up, with an unsubscribe link in every email."}</p></section>
 <section class="panel"><h2>Contact</h2><p>Questions about your data: <a href="mailto:{CONTACT_EMAIL}">{CONTACT_EMAIL}</a>.</p></section>"""))
     write("/safer-gambling/", page("/safer-gambling/", f"Safer Gambling | {SITE_NAME}", "Safer gambling advice and where to get free, confidential help in the UK.",
                                    page_head("Play safe", "Safer gambling", "Most of this site is about free games. Some fantasy sites charge entry fees and pay cash prizes, and those count as gambling.") + """
@@ -1295,7 +1416,7 @@ document.querySelectorAll('[data-st]').forEach(function(e){e.textContent=st[e.ge
   <div class="ck-hud"><span class="pk-dots ck-dots"><i></i><i></i><i></i><i></i><i></i></span><span class="pk-tip">Aim with your mouse or finger, tap to shoot</span></div>
   <div class="pk-msg"></div>
  </div>
- <div class="pk-foot ck-foot"><button class="btn hot pk-again" hidden>Go again</button><button class="chip pk-share" data-share-img="penalty" hidden>Share my score</button><a class="btn ghost" href="/">This week's picks</a></div>
+ <div class="pk-foot ck-foot"><button class="btn hot pk-again" hidden>Go again</button><button class="btn hot pk-dare" data-link-share hidden>Challenge a mate</button><button class="chip pk-share" data-share-img="penalty" hidden>Share picture</button><a class="btn ghost" href="/">This week's picks</a></div>
 </section>'''
     write("/penalties/", page("/penalties/", f"Daily Penalty Shootout: Free 3D Football Game | {SITE_NAME}",
                               "Take five penalties against a diving keeper in this free 3D football game. Beat your best, earn the Clinical badge and share your score. No sign-up.",

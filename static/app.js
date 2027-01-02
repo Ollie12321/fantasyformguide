@@ -121,7 +121,38 @@
       toast('Image saved, caption copied');
     }, 'image/png');
   }
-  window.FFGshare = { drawCard: drawCard, shareImage: shareImage, toast: function (m) { toast(m); } };
+  // ---------- share a link: the phone's own share menu, or a small menu of our own where there isn't one
+  var SITE = 'https://fantasyformguide.com';
+  function shareLink(text, path, what) {
+    var url = SITE + path, full = text + ' ' + url;
+    track('share_link', { what: what || path });
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) { navigator.share({ text: text, url: url }).catch(function (e) { if (e && e.name !== 'AbortError') shareMenu(text, url, full); }); return; }
+    shareMenu(text, url, full);
+  }
+  function shareMenu(text, url, full) {
+    var d = document.createElement('dialog'), E = encodeURIComponent; d.className = 'share-menu'; d.setAttribute('aria-label', 'Share');
+    d.innerHTML = '<h2>Share</h2><p>' + esc(text) + '</p><div class="share-opts">' +
+      '<a class="btn hot" target="_blank" rel="noopener" href="https://wa.me/?text=' + E(full) + '">WhatsApp</a>' +
+      '<a class="btn ghost" target="_blank" rel="noopener" href="https://www.facebook.com/sharer/sharer.php?u=' + E(url) + '">Facebook</a>' +
+      '<a class="btn ghost" target="_blank" rel="noopener" href="https://twitter.com/intent/tweet?text=' + E(text) + '&url=' + E(url) + '">X</a>' +
+      '<button class="btn ghost" type="button" data-copy>Copy link</button></div>' +
+      '<input readonly aria-label="Link" value="' + esc(url) + '"><button class="chip" type="button" data-close>Close</button>';
+    document.body.appendChild(d);
+    d.addEventListener('close', function () { d.remove(); });
+    d.addEventListener('click', function (e) {
+      if (e.target === d || e.target.closest('[data-close]') || e.target.closest('a')) { d.close(); return; }
+      if (!e.target.closest('[data-copy]')) return;
+      var inp = $('input', d), done = function () { d.close(); toast('Link copied'); };
+      var old = function () { inp.select(); try { if (document.execCommand('copy')) done(); } catch (x) {} };
+      if (navigator.clipboard) navigator.clipboard.writeText(full).then(done, old); else old();
+    });
+    d.showModal();
+  }
+  window.FFGshare = { drawCard: drawCard, shareImage: shareImage, link: shareLink, track: track, toast: function (m) { toast(m); } };
+  $$('[data-link-share]').forEach(function (b) {
+    var t = b.getAttribute('data-link-share'); if (t) b.addEventListener('click', function () { shareLink(t, location.pathname); });
+  });
+  var QS = new URLSearchParams(location.search);
   function share(text) {
     if (navigator.share) { navigator.share({ text: text }).catch(function () {}); return; }
     if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { toast('Copied. Paste it anywhere'); });
@@ -379,6 +410,22 @@
       });
       return { streak: streak, best: best, ok: ok, tot: tot };
     };
+    // a mate's challenge: /captain-clash/?vs=20-aba. Kept so the result can be settled after the gameweek.
+    var rivals = store.get('ffg_clash_vs', {}), sent = store.get('ffg_clash_sent', {}), dare = (QS.get('vs') || '').match(/^(\d{1,2})-([ab]{1,5})$/);
+    if (dare) {
+      var dg = CD.gws.filter(function (g) { return g.gw === +dare[1]; })[0];
+      if (dg && dg.pairs.length === dare[2].length && sent[dare[1]] !== dare[2]) { rivals[dare[1]] = dare[2]; store.set('ffg_clash_vs', rivals); track('challenge_open', { game: 'clash' }); }
+    }
+    var codeOf = function (g) { var m = picks[g.gw] || []; return g.pairs.every(function (p, i) { return m[i]; }) ? g.pairs.map(function (p, i) { return m[i]; }).join('') : ''; };
+    var versus = function (g, st) {
+      var r = rivals[g.gw]; if (!r) return '';
+      var mine = codeOf(g), t, same = 0, me = 0, them = 0;
+      g.pairs.forEach(function (p, i) { if (mine && mine[i] === r[i]) same++; if (st === 'done') { if (right(g, i, r[i])) them++; if (mine && right(g, i, mine[i])) me++; } });
+      if (st === 'done') t = !mine ? 'Your mate got <b>' + them + ' of ' + g.pairs.length + '</b>. You did not finish your calls that week.' : (me > them ? 'You win' : me < them ? 'Your mate wins' : 'All square') + ': you got <b>' + me + '</b>, they got <b>' + them + '</b>.';
+      else if (!mine) t = st === 'open' ? '<b>You have been challenged.</b> Their calls are marked below. Make yours before the deadline.' : 'Your mate challenged you, but the deadline has passed. Get them back next gameweek.';
+      else t = same === g.pairs.length ? 'You and your mate made the same calls.' : 'You and your mate disagree on <b>' + (g.pairs.length - same) + ' of ' + g.pairs.length + '</b>. Come back after the last match to see who was right.';
+      return '<div class="vs-note">' + t + '</div>';
+    };
     var renderClash = function () {
       var t = tally(), html = '<div class="clash-score">' +
         '<div class="score-box fire"><b>' + t.streak + '</b><span>Current streak</span></div>' +
@@ -388,18 +435,18 @@
         var st = status(g), mine = picks[g.gw] || [];
         var label = st === 'open' ? 'Open · locks ' + new Date(g.deadline).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
           : st === 'locked' ? 'Locked · results after the last match' : 'Final';
-        html += '<section class="gw-block"><div class="gw-title"><h2>Gameweek ' + g.gw + '</h2><span class="st">' + label + '</span></div>';
+        html += '<section class="gw-block"><div class="gw-title"><h2>Gameweek ' + g.gw + '</h2><span class="st">' + label + '</span></div>' + versus(g, st);
         g.pairs.forEach(function (p, i) {
           html += '<div class="vs">' + ['a', 'b'].map(function (side, j) {
             var pl = p[side], cls = 'vs-p' + (mine[i] === side ? ' pick' : '');
             if (st === 'done') cls += right(g, i, side) ? ' right' : ' wrong';
             var extra = st === 'done' ? '<span class="pts">' + g.results[pl.id] + ' pts</span>' : '<span class="proj">MODEL ' + pl.proj.toFixed(1) + ' · ' + pl.own.toFixed(1) + '% OWNED</span>';
             var btn = '<button class="' + cls + '" data-gw="' + g.gw + '" data-i="' + i + '" data-side="' + side + '"' + (st !== 'open' ? ' disabled' : '') + '>' +
-              '<b>' + esc(pl.name) + '</b><small>' + esc(pl.team) + ' · ' + pl.pos + '</small>' + extra + '</button>';
+              '<b>' + esc(pl.name) + '</b><small>' + esc(pl.team) + ' · ' + pl.pos + '</small>' + extra + ((rivals[g.gw] || '')[i] === side ? '<span class="vs-them">Your mate</span>' : '') + '</button>';
             return j === 0 ? btn + '<div class="vs-mid">VS</div>' : btn;
           }).join('') + '</div>';
         });
-        if (mine.filter(Boolean).length) html += '<div class="share-row"><button class="btn hot" data-share-img="' + g.gw + '">Share my card</button><button class="btn ghost" data-share="' + g.gw + '">Copy as text</button></div>';
+        if (mine.filter(Boolean).length) html += '<div class="share-row">' + (codeOf(g) ? '<button class="btn hot" data-link-share data-dare="' + g.gw + '">' + (g.results ? 'Share my calls' : 'Challenge a mate') + '</button>' : '') + '<button class="btn ' + (codeOf(g) ? 'ghost' : 'hot') + '" data-share-img="' + g.gw + '">Share picture</button><button class="btn ghost" data-share="' + g.gw + '">Copy as text</button></div>';
         html += '</section>';
       });
       clashBox.innerHTML = html;
@@ -415,6 +462,13 @@
           var nb = $('.vs-p[data-gw="' + gw + '"][data-i="' + i + '"][data-side="' + side + '"]');
           if (nb) burstAt(nb, all ? 140 : 30);
           toast(all ? 'All calls locked in. Good luck!' : 'Call saved');
+        });
+      });
+      $$('[data-dare]', clashBox).forEach(function (b) {
+        b.addEventListener('click', function () {
+          var gw = b.getAttribute('data-dare'), g = CD.gws.filter(function (x) { return String(x.gw) === gw; })[0], code = codeOf(g);
+          sent[gw] = code; store.set('ffg_clash_sent', sent);
+          shareLink(g.results ? 'How my Gameweek ' + gw + ' captain calls turned out.' : 'My Gameweek ' + gw + ' calls: ' + g.pairs.map(function (p, i) { return p[code[i]].name; }).join(', ') + '. Think you can beat me?', '/captain-clash/c/' + gw + '-' + code + '/', 'clash');
         });
       });
       $$('[data-share]', clashBox).forEach(function (b) {
@@ -502,8 +556,18 @@
       track('guess_finish', { won: won, guesses: S.guesses.length });
       if (won) setTimeout(function () { burst(null, null, 220, 12); }, 600);
     };
+    var gBeat = (QS.get('beat') || '').match(/^([1-6]|x)$/), gDay = QS.get('d'), gOld = gDay !== null && +gDay !== dayIdx + 1;
+    if (gBeat) track('challenge_open', { game: 'guess' });
+    var guessVersus = function () {
+      if (!gBeat) return '';
+      var n = gBeat[1] === 'x' ? 7 : +gBeat[1], got = n === 7 ? 'could not get it' : 'got it in <b>' + n + '</b>', t;
+      if (gOld) t = 'That challenge was for a different day\'s player, and your mate ' + got + '. Here is today\'s.';
+      else if (!S.done) t = 'Your mate ' + got + '. Your turn.';
+      else { var m = S.won ? S.guesses.length : 7; t = (m < n ? 'You win' : m > n ? 'Your mate wins' : 'All square') + ': your mate ' + got + '.'; }
+      return '<div class="vs-note">' + t + '</div>';
+    };
     var renderGuess = function () {
-      var html = '<div class="guess-top"><div class="mystery"><span class="q">?</span><div><b>Puzzle #' + (dayIdx + 1) + '</b>' +
+      var html = guessVersus() + '<div class="guess-top"><div class="mystery"><span class="q">?</span><div><b>Puzzle #' + (dayIdx + 1) + '</b>' +
         '<span class="muted">Guess ' + Math.min(S.guesses.length + (S.done ? 0 : 1), MAX) + ' of ' + MAX + '</span></div></div>' +
         '<div class="score-box fire"><b>' + stats.streak + '</b><span>Streak</span></div><div class="score-box"><b>' + stats.won + '/' + stats.played + '</b><span>Solved</span></div></div>';
       if (!S.done) html += '<div class="ac"><input id="g-in" autocomplete="off" placeholder="Type a player name…" aria-label="Guess a player"><ul id="g-list" data-lenis-prevent hidden></ul></div>';
@@ -516,7 +580,7 @@
       if (S.done) {
         html += '<div class="result' + (S.won ? '' : ' lost') + '"><p class="kicker">' + (S.won ? 'Got him in ' + S.guesses.length : 'Unlucky') + '</p><h2>' + esc(T.n) + '</h2>' +
           '<p>' + esc(T.t) + ' · ' + T.p + ' · £' + (T.c / 10).toFixed(1) + 'm · ' + T.g + ' goals · ' + T.a + ' assists · ' + T.s + ' pts</p>' +
-          '<div class="cta-row"><button class="btn hot" id="g-share-img">Share result card</button><button class="btn ghost" id="g-share">Copy as text</button><a class="btn ghost" href="/captain-clash/">Play Captain Clash</a></div>' +
+          '<div class="cta-row"><button class="btn hot" id="g-dare" data-link-share>Challenge a mate</button><button class="btn ghost" id="g-share-img">Share picture</button><button class="btn ghost" id="g-share">Copy as text</button><a class="btn ghost" href="/captain-clash/">Play Captain Clash</a></div>' +
           '<p class="muted">New player at midnight.</p></div>';
       }
       gBox.innerHTML = html;
@@ -541,6 +605,10 @@
         if (S.guesses.length) inp.focus({ preventScroll: true });
       }
       emitGuess(false);
+      var dareG = $('#g-dare');
+      if (dareG) dareG.addEventListener('click', function () {
+        shareLink(S.won ? 'I got today\'s mystery player in ' + S.guesses.length + '. Can you beat that?' : 'Today\'s mystery player beat me. Can you get it?', '/guess/c/' + (S.won ? S.guesses.length : 'x') + '/?d=' + (dayIdx + 1), 'guess');
+      });
       var shareImg = $('#g-share-img');
       if (shareImg) shareImg.addEventListener('click', function () {
         var rowsG = S.guesses.map(function (id) { return cells(byId[id]).map(function (c) { return c.cls; }); });

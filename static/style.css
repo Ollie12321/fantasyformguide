@@ -1091,3 +1091,16 @@ body:has(.consent:not([hidden])) .xp-toast { bottom: 170px; } body:has(.consent:
 .tp-import input { flex: 1; min-width: 140px; } .tp-import p { flex-basis: 100%; margin: 0; }
 .tp-import input, .mail input[type="email"] { padding: .7rem .9rem; border-radius: 12px; border: 1px solid var(--line); font: inherit; background: #fff; }
 .mail { display: grid; gap: 12px; } .mail form { display: flex; flex-wrap: wrap; gap: 10px; } .mail input[type="email"] { flex: 1; min-width: 220px; }
+
+/* ---------- sharing: challenge notes, share buttons and the share menu ---------- */
+.vs-note { margin: 0 0 14px; padding: .9rem 1.1rem; border-radius: 16px; background: var(--ink); color: #e6efe8; }
+.vs-note[hidden] { display: none; } .vs-note b { color: var(--lime); }
+.vs-note:has(.btn) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.vs-them { display: block; width: fit-content; margin-top: 8px; padding: .2rem .7rem; border-radius: 999px; background: var(--ink); color: var(--lime); font: 700 .78rem var(--body); } .vs-mid + .vs-p .vs-them { margin-left: auto; }
+.stamp + .share-b, .lede + .share-b { margin: .6rem 0 0 .8rem; } .lede + .share-b { margin-left: 0; }
+.sb-rate-b { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+.share-menu { width: min(420px, calc(100vw - 32px)); margin: auto; padding: 22px; border: 0; border-radius: 22px; background: #fff; color: var(--ink); box-shadow: 0 30px 80px rgba(11, 26, 18, .35); }
+.share-menu::backdrop { background: rgba(11, 26, 18, .55); }
+.share-menu h2 { margin: 0 0 6px; } .share-menu p { margin: 0 0 14px; color: var(--muted); overflow-wrap: anywhere; }
+.share-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .share-opts .btn { text-align: center; justify-content: center; }
+.share-menu input { width: 100%; box-sizing: border-box; margin: 14px 0; padding: .7rem .9rem; border: 1px solid var(--line); border-radius: 12px; font: inherit; color: var(--muted); }
